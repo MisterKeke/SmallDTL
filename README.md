@@ -81,6 +81,40 @@ For Release, configure another directory with `-DCMAKE_BUILD_TYPE=Release`. Mult
 
 ## Portable packaging
 
+The root Makefile provides two commands: `make test` builds the test executable
+and runs CTest with failure details; `make portable` builds/tests Release,
+deploys dependencies, smoke-tests the bundle, and creates a portable folder/ZIP
+under `out/`. With Qt's MinGW tools, use `mingw32-make` in place of `make`.
+
+Set your tool paths once per PowerShell session (adjust these examples for your installation):
+
+```powershell
+$env:QT_ROOT = 'C:/Qt/6.11.0/mingw_64'
+$env:COMPILER_BIN = 'C:/Qt/Tools/mingw1310_64/bin'
+$env:CMAKE = 'C:/Qt/Tools/CMake_64/bin/cmake.exe'
+$env:PATH = "$env:COMPILER_BIN;$env:PATH"
+mingw32-make test
+mingw32-make portable
+```
+
+Choose the portable folder and ZIP name with `NAME` (omit the `.zip` extension):
+
+```powershell
+mingw32-make portable NAME=SmallDTL-v1.0
+```
+
+This creates `out/SmallDTL-v1.0/` and `out/SmallDTL-v1.0.zip`.
+Quote the whole assignment for spaces, such as `"NAME=SmallDTL My Build"`.
+Omitting `NAME` keeps the timestamped default. Existing output folders are preserved.
+
+`QT_ROOT_DIR` is also accepted when `QT_ROOT` is unset. If CMake is on `PATH`,
+`CMAKE` can be omitted. Tests use `build-test/`; packaging uses `build-release/`.
+Override these with `TEST_BUILD_DIR` and `PORTABLE_BUILD_DIR` Make variables if needed,
+for example `mingw32-make test TEST_BUILD_DIR=build-test-local`.
+Desktop interactions still require the manual checks below.
+
+To invoke the packaging script directly:
+
 ```powershell
 ./tools/package-windows.ps1 `
   -QtRoot "C:/Qt/6.11.0/mingw_64" `

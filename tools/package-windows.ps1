@@ -30,7 +30,7 @@ $previousImports = $env:QML_IMPORT_PATH
 $previousFontDirectory = $env:QT_QPA_FONTDIR
 try {
     $env:PATH = (Join-Path $QtRoot 'bin') + ';' + $CompilerBin + ';' + $previousPath
-    & $CMakePath -S $projectRoot -B $BuildDirectory -G 'MinGW Makefiles' '-DCMAKE_BUILD_TYPE=Release' "-DCMAKE_PREFIX_PATH:PATH=$cmakeQtRoot" "-DCMAKE_CXX_COMPILER:FILEPATH=$cmakeCompiler" "-DCMAKE_RC_COMPILER:FILEPATH=$cmakeResourceCompiler" "-DCMAKE_MAKE_PROGRAM:FILEPATH=$cmakeMakeProgram"
+    & $CMakePath -S $projectRoot -B $BuildDirectory -G 'MinGW Makefiles' '-DCMAKE_BUILD_TYPE=Release' '-DBUILD_TESTING=ON' "-DCMAKE_PREFIX_PATH:PATH=$cmakeQtRoot" "-DCMAKE_CXX_COMPILER:FILEPATH=$cmakeCompiler" "-DCMAKE_RC_COMPILER:FILEPATH=$cmakeResourceCompiler" "-DCMAKE_MAKE_PROGRAM:FILEPATH=$cmakeMakeProgram"
     if ($LASTEXITCODE -ne 0) { throw 'Release configuration failed.' }
     & $CMakePath --build $BuildDirectory --parallel 4
     if ($LASTEXITCODE -ne 0) { throw 'Release build failed.' }
