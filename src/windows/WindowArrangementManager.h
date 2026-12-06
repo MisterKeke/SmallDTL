@@ -8,22 +8,12 @@
 #include <QVariantList>
 #include <QVector>
 #include <QSet>
+#include <QStringList>
 
 #include "WindowArrangementGeometry.h"
+#include "WindowArrangementTypes.h"
 
 class ProfileManager;
-
-struct ArrangementWindow {
-    quintptr handle=0;
-    quint32 processId=0;
-    QString title;
-    QString executable;
-    QString monitor;
-    QRect rect;
-    QRect workArea;
-    bool maximized=false;
-    bool selected=false;
-};
 
 struct WindowLayoutSlot {
     QString executable;
@@ -38,6 +28,20 @@ struct WindowLayout {
     QString name;
     QString profileId;
     QVector<WindowLayoutSlot> rules;
+};
+
+class WindowArrangementStore final
+{
+public:
+    QJsonObject serializeLayout(const WindowLayout &layout) const;
+    bool parseLayout(const QJsonObject &object, WindowLayout *layout) const;
+    bool load(QVector<WindowLayout> *layouts, QHash<QString, QString> *monitorNicknames,
+              QString *startupNotice, QStringList *errors);
+    bool save(const QVector<WindowLayout> &layouts,
+              const QHash<QString, QString> &monitorNicknames, QString *error) const;
+
+private:
+    bool m_invalid = false;
 };
 
 class WindowArrangementManager final : public QAbstractListModel
@@ -108,7 +112,7 @@ private:
         quint64 requestId=0;
         QHash<int,quintptr> resolutions;
     };
-    struct Monitor { QString device; QString name; QRect bounds; QRect workArea; bool primary=false; QString identity; };
+    using Monitor = ArrangementMonitor;
     struct Snapshot { quintptr handle=0; quint32 processId=0; QString executable; QRect rect; bool maximized=false; };
     static QVector<ArrangementWindow> enumerateWindows();
     static QVector<Monitor> enumerateMonitors();
@@ -149,6 +153,6 @@ private:
     QString m_previewLayoutId;
     QString m_status;
     QString m_startupNotice;
+    WindowArrangementStore m_store;
     bool m_busy=false;
-    bool m_storeInvalid=false;
 };

@@ -11,6 +11,7 @@
 #include <QVector>
 #include <QSortFilterProxyModel>
 #include <QFuture>
+#include <functional>
 #include <QVariantList>
 #include <QVariantMap>
 
@@ -186,7 +187,10 @@ private:
     QString nextFilePath(const QString &directory) const;
     static SaveResult writeImage(const QImage &image, const QString &path);
     static QByteArray imageFingerprint(const QImage &image);
+    bool hasSaveCapacity(qint64 additionalBytes, bool includeFingerprints = true) const;
     void completeSave(const QString &path, const SaveResult &result);
+    void registerSaveJob(const QString &path, qint64 reservedBytes, const SaveMetadata &metadata,
+                         std::function<SaveResult()> worker);
     void acceptAutomaticClipboardImage(const QImage &image);
     void finishAutomaticFingerprint(quint64 eventId, const QByteArray &fingerprint);
     void processAutomaticFingerprint(quint64 eventId, const QByteArray &fingerprint);

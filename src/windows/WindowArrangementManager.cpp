@@ -1,9 +1,10 @@
 #include "WindowArrangementManager.h"
+#include "WindowArrangementNative.h"
+#include "WindowArrangementMatching.h"
 
 #include "../app/AppDataPaths.h"
 #include "../app/JsonValidation.h"
 #include "../profiles/ProfileManager.h"
-#include "WindowArrangementMatching.h"
 
 #include <QCoreApplication>
 #include <QDir>
@@ -19,94 +20,10 @@
 #include <QUuid>
 #include <QtConcurrent/QtConcurrentRun>
 
-#ifdef Q_OS_WIN
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include <windows.h>
-#endif
 
 namespace {
 QString makeId(){return QUuid::createUuid().toString(QUuid::WithoutBraces);}
 QString normalizedExecutable(const QString &path){return WindowArrangementMatching::identity(path);}
-#ifdef Q_OS_WIN
-// Minimized GetWindowRect coordinates describe the iconic window, not its
-// restored position. WINDOWPLACEMENT uses workspace coordinates for app windows.
-bool readWindowGeometry(HWND hwnd,ArrangementWindow *window)
-{
-    WINDOWPLACEMENT placement{};placement.length=sizeof(placement);
-    MONITORINFOEXW info{};info.cbSize=sizeof(info);
-    if(!GetWindowPlacement(hwnd,&placement)||
-       !GetMonitorInfoW(MonitorFromWindow(hwnd,MONITOR_DEFAULTTONEAREST),&info))return false;
-    const bool minimized=IsIconic(hwnd)!=FALSE;
-    window->maximized=IsZoomed(hwnd)!=FALSE ||
-        (minimized&&(placement.flags&WPF_RESTORETOMAXIMIZED)!=0);
-    RECT rect{};
-    if(minimized||window->maximized){
-        rect=placement.rcNormalPosition;
-        if((GetWindowLongPtrW(hwnd,GWL_EXSTYLE)&WS_EX_TOOLWINDOW)==0)
-            OffsetRect(&rect,info.rcWork.left-info.rcMonitor.left,info.rcWork.top-info.rcMonitor.top);
-    }else if(!GetWindowRect(hwnd,&rect))return false;
-    window->rect=QRect(rect.left,rect.top,rect.right-rect.left,rect.bottom-rect.top);
-    window->monitor=QString::fromWCharArray(info.szDevice);
-    window->workArea=QRect(info.rcWork.left,info.rcWork.top,info.rcWork.right-info.rcWork.left,info.rcWork.bottom-info.rcWork.top);
-    return !window->rect.isEmpty()&&!window->workArea.isEmpty();
-}
-struct DisplayName { QString name; QString identity; };
-QHash<QString,DisplayName> displayNames()
-{
-    for (int attempt=0;attempt<3;++attempt) {
-        UINT32 pathCount=0,modeCount=0;
-        if (GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS,&pathCount,&modeCount)!=ERROR_SUCCESS)
-            break;
-        std::vector<DISPLAYCONFIG_PATH_INFO> paths(pathCount);
-        std::vector<DISPLAYCONFIG_MODE_INFO> modes(modeCount);
-        const LONG status=QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS,&pathCount,paths.data(),
-                                             &modeCount,modes.data(),nullptr);
-        if (status==ERROR_INSUFFICIENT_BUFFER) continue;
-        if (status!=ERROR_SUCCESS) break;
-        QHash<QString,DisplayName> names;
-        for (UINT32 i=0;i<pathCount;++i) {
-            DISPLAYCONFIG_SOURCE_DEVICE_NAME source{};
-            source.header={DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME,sizeof(source),
-                           paths[i].sourceInfo.adapterId,paths[i].sourceInfo.id};
-            DISPLAYCONFIG_TARGET_DEVICE_NAME target{};
-            target.header={DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME,sizeof(target),
-                           paths[i].targetInfo.adapterId,paths[i].targetInfo.id};
-            if (DisplayConfigGetDeviceInfo(&source.header)!=ERROR_SUCCESS ||
-                DisplayConfigGetDeviceInfo(&target.header)!=ERROR_SUCCESS) continue;
-            const QString device=QString::fromWCharArray(source.viewGdiDeviceName).toCaseFolded();
-            if (!names.contains(device))
-                names.insert(device,{QString::fromWCharArray(target.monitorFriendlyDeviceName).trimmed(),
-                                     QString::fromWCharArray(target.monitorDevicePath)});
-        }
-        return names;
-    }
-    return {};
-}
-#endif
-// Older builds persisted the tiny iconic rectangle at (-32000,-32000).
-// Only recover that recognizable shape; all other fields must still validate.
-bool recoverMinimizedLayout(QJsonObject object,WindowLayout *layout)
-{
-    if(!object.value(QStringLiteral("slots")).isArray())return false;
-    auto entries=object.value(QStringLiteral("slots")).toArray();bool repaired=false;
-    for(int i=0;i<entries.size();++i){
-        auto slot=entries.at(i).toObject();
-        const auto x=slot.value(QStringLiteral("x")),y=slot.value(QStringLiteral("y"));
-        const auto width=slot.value(QStringLiteral("width")),height=slot.value(QStringLiteral("height"));
-        if(!x.isDouble()||!y.isDouble()||!width.isDouble()||!height.isDouble())continue;
-        if(!std::isfinite(x.toDouble())||!std::isfinite(y.toDouble())||
-           x.toDouble()>=-4||y.toDouble()>=-4||width.toDouble()<=0||width.toDouble()>=0.5||
-           height.toDouble()<=0||height.toDouble()>=0.1)continue;
-        const auto center=WindowArrangementGeometry::placement(QStringLiteral("center"));
-        slot.insert(QStringLiteral("x"),center.x);slot.insert(QStringLiteral("y"),center.y);
-        slot.insert(QStringLiteral("width"),center.width);slot.insert(QStringLiteral("height"),center.height);
-        entries[i]=slot;repaired=true;
-    }
-    object.insert(QStringLiteral("slots"),entries);
-    return repaired&&WindowArrangementManager::parseLayout(object,layout);
-}
 QVariantMap slotToMap(const WindowLayoutSlot &slot,int index){
     return {{QStringLiteral("index"),index},{QStringLiteral("executable"),slot.executable},
             {QStringLiteral("titleRule"),slot.titleRule},{QStringLiteral("monitor"),slot.monitor},
@@ -314,50 +231,17 @@ WindowArrangementManager::Monitor WindowArrangementManager::monitorFor(const QSt
 void WindowArrangementManager::capturePrevious(const QVector<quintptr> &handles){
     QVector<Snapshot> snapshot;
 #ifdef Q_OS_WIN
-    for(quintptr value:handles){const int row=windowIndex(value);if(row<0)continue;ArrangementWindow window=m_windows.at(row);if(windowIdentityIsCurrent(window)&&readWindowGeometry(reinterpret_cast<HWND>(value),&window))snapshot.append({value,window.processId,window.executable,window.rect,window.maximized});}
+    for(quintptr value:handles){const int row=windowIndex(value);if(row<0)continue;ArrangementWindow window=m_windows.at(row);if(WindowArrangementNative::identityIsCurrent(window)&&WindowArrangementNative::readWindowGeometry(value,&window))snapshot.append({value,window.processId,window.executable,window.rect,window.maximized});}
 #else
     Q_UNUSED(handles)
 #endif
     if(!snapshot.isEmpty())m_previous=std::move(snapshot);
 }
 bool WindowArrangementManager::windowIdentityIsCurrent(const ArrangementWindow &window,const QString &titleRule)const{
-#ifdef Q_OS_WIN
-    HWND hwnd=reinterpret_cast<HWND>(window.handle);if(!IsWindow(hwnd))return false;
-    DWORD processId=0;GetWindowThreadProcessId(hwnd,&processId);if(!processId||processId!=window.processId)return false;
-    HANDLE process=OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION,FALSE,processId);if(!process)return false;
-    wchar_t executable[32768]{};DWORD size=DWORD(std::size(executable));
-    const bool readExecutable=QueryFullProcessImageNameW(process,0,executable,&size)!=FALSE;
-    CloseHandle(process);
-    if(!readExecutable||normalizedExecutable(QString::fromWCharArray(executable,int(size)))!=normalizedExecutable(window.executable))return false;
-    if(!titleRule.isEmpty()){
-        wchar_t title[1024]{};const int length=GetWindowTextW(hwnd,title,int(std::size(title)));
-        if(length<=0||!QString::fromWCharArray(title,length).contains(titleRule,Qt::CaseInsensitive))return false;
-    }
-    return true;
-#else
-    Q_UNUSED(window) Q_UNUSED(titleRule) return false;
-#endif
+    return WindowArrangementNative::identityIsCurrent(window,titleRule);
 }
 bool WindowArrangementManager::placeWindow(const ArrangementWindow &window,const QRect &rect,bool maximize,const QString &titleRule)const{
-#ifdef Q_OS_WIN
-    if(rect.isEmpty()||!windowIdentityIsCurrent(window,titleRule))return false;
-    HWND hwnd=reinterpret_cast<HWND>(window.handle);
-    WINDOWPLACEMENT placement{};placement.length=sizeof(placement);
-    if(!GetWindowPlacement(hwnd,&placement))return false;
-    RECT target{rect.x(),rect.y(),rect.x()+rect.width(),rect.y()+rect.height()};
-    MONITORINFO info{};info.cbSize=sizeof(info);
-    if(!GetMonitorInfoW(MonitorFromRect(&target,MONITOR_DEFAULTTONEAREST),&info))return false;
-    if((GetWindowLongPtrW(hwnd,GWL_EXSTYLE)&WS_EX_TOOLWINDOW)==0)
-        OffsetRect(&target,info.rcMonitor.left-info.rcWork.left,info.rcMonitor.top-info.rcWork.top);
-    // Set restored bounds and show state together, clearing any previous
-    // restore-to-maximized flag. Posting avoids blocking on an unresponsive app.
-    placement.rcNormalPosition=target;
-    placement.flags=WPF_ASYNCWINDOWPLACEMENT;
-    placement.showCmd=maximize?SW_SHOWMAXIMIZED:SW_SHOWNOACTIVATE;
-    return SetWindowPlacement(hwnd,&placement)!=FALSE;
-#else
-    Q_UNUSED(window) Q_UNUSED(rect) Q_UNUSED(maximize) Q_UNUSED(titleRule) return false;
-#endif
+    return WindowArrangementNative::placeWindow(window,rect,maximize,titleRule);
 }
 bool WindowArrangementManager::arrangeSelected(const QString &placement){
     updateMonitorList();
@@ -393,7 +277,7 @@ QString WindowArrangementManager::saveSelectedLayout(const QString &name){
     WindowLayout layout;layout.id=makeId();layout.name=normalized;layout.profileId=m_profiles->activeProfileId();
     for(int row:rows){auto window=m_windows.at(row);
 #ifdef Q_OS_WIN
-        if(!windowIdentityIsCurrent(window)||!readWindowGeometry(reinterpret_cast<HWND>(window.handle),&window)){
+        if(!windowIdentityIsCurrent(window)||!WindowArrangementNative::readWindowGeometry(window.handle,&window)){
             setStatus(QStringLiteral("A selected window is no longer available. Refresh and select the windows again."),true);return{};
         }
 #endif
@@ -621,88 +505,24 @@ bool WindowArrangementManager::containsLayout(const QString &id)const{return lay
 QVariantMap WindowArrangementManager::layoutInfo(const QString &id)const{const int row=layoutIndex(id);if(row<0)return{};const auto &layout=m_layouts[row];return{{QStringLiteral("id"),layout.id},{QStringLiteral("name"),layout.name},{QStringLiteral("profileId"),layout.profileId},{QStringLiteral("count"),layout.rules.size()}};}
 
 QJsonObject WindowArrangementManager::serializeLayout(const WindowLayout &layout){
-    QJsonArray entries;for(const auto &slot:layout.rules)entries.append(QJsonObject{{QStringLiteral("executable"),slot.executable},{QStringLiteral("titleRule"),slot.titleRule},{QStringLiteral("monitor"),slot.monitor},{QStringLiteral("x"),slot.rect.x},{QStringLiteral("y"),slot.rect.y},{QStringLiteral("width"),slot.rect.width},{QStringLiteral("height"),slot.rect.height},{QStringLiteral("maximized"),slot.maximized}});
-    return {{QStringLiteral("id"),layout.id},{QStringLiteral("name"),layout.name},{QStringLiteral("profileId"),layout.profileId},{QStringLiteral("slots"),entries}};
+    return WindowArrangementStore().serializeLayout(layout);
 }
 bool WindowArrangementManager::parseLayout(const QJsonObject &object,WindowLayout *layout){
-    if(!layout||!JsonValidation::string(object,QStringLiteral("id"))||!JsonValidation::string(object,QStringLiteral("name"))||!JsonValidation::string(object,QStringLiteral("profileId"))||!object.value(QStringLiteral("slots")).isArray())return false;
-    WindowLayout parsed;parsed.id=object.value(QStringLiteral("id")).toString();parsed.name=object.value(QStringLiteral("name")).toString().trimmed();parsed.profileId=object.value(QStringLiteral("profileId")).toString();
-    if(!JsonValidation::safeId(parsed.id)||parsed.name.isEmpty()||parsed.name.size()>120||!JsonValidation::safeId(parsed.profileId))return false;
-    const auto entries=object.value(QStringLiteral("slots")).toArray();if(entries.isEmpty()||entries.size()>100)return false;
-    for(const auto &value:entries){if(!value.isObject())return false;const auto item=value.toObject();
-        for(const auto &key:{QStringLiteral("executable"),QStringLiteral("titleRule"),QStringLiteral("monitor")})if(!JsonValidation::string(item,key))return false;
-        if(!JsonValidation::boolean(item,QStringLiteral("maximized"))||!item.value(QStringLiteral("x")).isDouble()||!item.value(QStringLiteral("y")).isDouble()||!item.value(QStringLiteral("width")).isDouble()||!item.value(QStringLiteral("height")).isDouble())return false;
-        WindowLayoutSlot slot;slot.executable=item.value(QStringLiteral("executable")).toString();slot.titleRule=item.value(QStringLiteral("titleRule")).toString();slot.monitor=item.value(QStringLiteral("monitor")).toString();slot.maximized=item.value(QStringLiteral("maximized")).toBool();slot.rect=WindowArrangementGeometry::NormalizedRect{item.value(QStringLiteral("x")).toDouble(),item.value(QStringLiteral("y")).toDouble(),item.value(QStringLiteral("width")).toDouble(),item.value(QStringLiteral("height")).toDouble()};
-        if(slot.executable.isEmpty()||slot.executable.size()>32768||slot.titleRule.size()>300||slot.monitor.size()>100||!std::isfinite(slot.rect.x)||!std::isfinite(slot.rect.y)||!std::isfinite(slot.rect.width)||!std::isfinite(slot.rect.height)||slot.rect.x < -4||slot.rect.x>4||slot.rect.y < -4||slot.rect.y>4||slot.rect.width<=0||slot.rect.height<=0||slot.rect.width>4||slot.rect.height>4)return false;
-        parsed.rules.append(slot);
-    }
-    *layout=std::move(parsed);return true;
+    return WindowArrangementStore().parseLayout(object,layout);
 }
 
 void WindowArrangementManager::loadLayouts(){
-    QDir().mkpath(AppDataPaths::root());
-    const QString path=QDir(AppDataPaths::root()).filePath(QStringLiteral("window-layouts.json"));QFile file(path);if(!file.exists())return;
-    if(!file.open(QIODevice::ReadOnly)||file.size()>8*1024*1024){m_storeInvalid=true;setStatus(QStringLiteral("Window layouts could not be read; the original file was preserved."),true);return;}
-    QJsonParseError parse;const auto doc=QJsonDocument::fromJson(file.readAll(),&parse);file.close();const auto root=doc.object();if(parse.error!=QJsonParseError::NoError||!doc.isObject()||root.value(QStringLiteral("schemaVersion")).toInt()!=1||!root.value(QStringLiteral("layouts")).isArray()){m_storeInvalid=true;setStatus(QStringLiteral("Window layout storage is invalid; the original file was preserved."),true);return;}
-    const auto nicknames=root.value(QStringLiteral("monitorNicknames"));
-    if(!nicknames.isUndefined()){
-        if(!nicknames.isObject()){m_storeInvalid=true;setStatus(QStringLiteral("Saved monitor names are invalid; the original file was preserved."),true);return;}
-        const auto names=nicknames.toObject();
-        for(auto it=names.begin();it!=names.end();++it){
-            if(it.key().isEmpty()||it.key().size()>1024||!it.value().isString()||it.value().toString().trimmed().isEmpty()||it.value().toString().size()>120){m_storeInvalid=true;m_monitorNicknames.clear();setStatus(QStringLiteral("Saved monitor names are invalid; the original file was preserved."),true);return;}
-            m_monitorNicknames.insert(it.key(),it.value().toString());
-        }
-    }
-    QSet<QString> ids;const auto array=root.value(QStringLiteral("layouts")).toArray();if(array.size()>500){m_storeInvalid=true;setStatus(QStringLiteral("Window layout file exceeds the supported limit."),true);return;}
-    bool recovered=false;
-    for(const auto &value:array){WindowLayout layout;bool valid=value.isObject()&&parseLayout(value.toObject(),&layout);
-        if(!valid&&value.isObject()){valid=recoverMinimizedLayout(value.toObject(),&layout);recovered|=valid;}
-        if(!valid||ids.contains(layout.id)){m_storeInvalid=true;m_layouts.clear();setStatus(QStringLiteral("Some saved window layouts are invalid; the original file was preserved."),true);return;}ids.insert(layout.id);m_layouts.append(layout);
-    }
-    if(recovered){
-        const QString backup=path+QStringLiteral(".before-minimized-recovery-")+makeId()+QStringLiteral(".bak");
-        if(!QFile::copy(path,backup)||!saveLayouts()){
-            m_storeInvalid=true;m_layouts.clear();
-            setStatus(QStringLiteral("Could not safely recover minimized-window layouts; the original file was preserved."),true);return;
-        }
-        m_startupNotice=QStringLiteral("Recovered saved layouts with invalid minimized-window positions. Affected windows will be centered. Original backup: %1").arg(backup);
-    }
+    QStringList errors;
+    m_store.load(&m_layouts,&m_monitorNicknames,&m_startupNotice,&errors);
+    for (const auto &message : errors)
+        setStatus(message,true);
 }
 bool WindowArrangementManager::saveLayouts()const{
-    if(m_storeInvalid){const_cast<WindowArrangementManager*>(this)->setStatus(QStringLiteral("Window layouts cannot be changed until the invalid saved file is repaired; the original was preserved."),true);return false;}
-    QJsonArray layouts;for(const auto &layout:m_layouts){
-        const auto object=serializeLayout(layout);WindowLayout validated;
-        if(!parseLayout(object,&validated)){
-            const_cast<WindowArrangementManager*>(this)->setStatus(QStringLiteral("A window layout contains invalid data and could not be saved. Existing saved layouts were preserved."),true);return false;
-        }
-        layouts.append(object);
-    }
-    QJsonObject names;for(auto it=m_monitorNicknames.cbegin();it!=m_monitorNicknames.cend();++it)names.insert(it.key(),it.value());
-    const QByteArray data=QJsonDocument(QJsonObject{{QStringLiteral("schemaVersion"),1},{QStringLiteral("layouts"),layouts},{QStringLiteral("monitorNicknames"),names}}).toJson(QJsonDocument::Indented);
-    if(data.size()>8*1024*1024){const_cast<WindowArrangementManager*>(this)->setStatus(QStringLiteral("Saved window layouts exceed the 8 MiB storage limit."),true);return false;}
-    QSaveFile file(QDir(AppDataPaths::root()).filePath(QStringLiteral("window-layouts.json")));if(!file.open(QIODevice::WriteOnly)||file.write(data)!=data.size()||!file.commit()){const_cast<WindowArrangementManager*>(this)->setStatus(QStringLiteral("Could not save window layouts: %1").arg(file.errorString()),true);return false;}return true;
+    QString error;
+    if (m_store.save(m_layouts,m_monitorNicknames,&error))
+        return true;
+    const_cast<WindowArrangementManager*>(this)->setStatus(error,true);
+    return false;
 }
 
-QVector<WindowArrangementManager::Monitor> WindowArrangementManager::enumerateMonitors(){
-    QVector<Monitor> result;
-#ifdef Q_OS_WIN
-    const auto names=displayNames();
-    struct Context{QVector<Monitor>*items;const QHash<QString,DisplayName>*names;};Context context{&result,&names};
-    EnumDisplayMonitors(nullptr,nullptr,[](HMONITOR handle,HDC,LPRECT,LPARAM data)->BOOL{auto *ctx=reinterpret_cast<Context*>(data);MONITORINFOEXW info{};info.cbSize=sizeof(info);if(!GetMonitorInfoW(handle,&info))return TRUE;Monitor m;m.device=QString::fromWCharArray(info.szDevice);const auto name=ctx->names->value(m.device.toCaseFolded());m.name=name.name;m.identity=name.identity.isEmpty()?m.device:name.identity;m.bounds=QRect(info.rcMonitor.left,info.rcMonitor.top,info.rcMonitor.right-info.rcMonitor.left,info.rcMonitor.bottom-info.rcMonitor.top);m.workArea=QRect(info.rcWork.left,info.rcWork.top,info.rcWork.right-info.rcWork.left,info.rcWork.bottom-info.rcWork.top);m.primary=(info.dwFlags&MONITORINFOF_PRIMARY)!=0;ctx->items->append(m);return TRUE;},reinterpret_cast<LPARAM>(&context));
-#endif
-    return result;
-}
-QVector<ArrangementWindow> WindowArrangementManager::enumerateWindows(){
-    QVector<ArrangementWindow> result;
-#ifdef Q_OS_WIN
-    const DWORD ownPid=GetCurrentProcessId();
-    struct Context{QVector<ArrangementWindow>*items;DWORD ownPid;};Context context{&result,ownPid};
-    EnumWindows([](HWND hwnd,LPARAM data)->BOOL{auto *ctx=reinterpret_cast<Context*>(data);if(!IsWindowVisible(hwnd)||(GetWindowLongPtrW(hwnd,GWL_EXSTYLE)&WS_EX_TOOLWINDOW)!=0)return TRUE;DWORD pid=0;GetWindowThreadProcessId(hwnd,&pid);if(!pid||pid==ctx->ownPid)return TRUE;
-        wchar_t title[1024]{};const int len=GetWindowTextW(hwnd,title,1024);if(len<=0)return TRUE;
-        HANDLE process=OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION,FALSE,pid);QString executable;if(process){wchar_t path[32768]{};DWORD size=DWORD(std::size(path));if(QueryFullProcessImageNameW(process,0,path,&size))executable=QString::fromWCharArray(path,int(size));CloseHandle(process);}if(executable.isEmpty())return TRUE;
-        ArrangementWindow w;w.handle=reinterpret_cast<quintptr>(hwnd);w.processId=pid;w.title=QString::fromWCharArray(title,len);w.executable=executable;
-        if(readWindowGeometry(hwnd,&w))ctx->items->append(w);return TRUE;
-    },reinterpret_cast<LPARAM>(&context));
-#endif
-    return result;
-}
+QVector<WindowArrangementManager::Monitor> WindowArrangementManager::enumerateMonitors(){     return WindowArrangementNative::enumerateMonitors(); } QVector<ArrangementWindow> WindowArrangementManager::enumerateWindows(){     return WindowArrangementNative::enumerateWindows(); }

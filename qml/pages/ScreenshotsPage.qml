@@ -3,6 +3,7 @@ import QtQuick.Controls
 import QtQuick.Controls.Material
 import QtQuick.Layouts
 import QtQuick.Window
+import "../components"
 
 Item {
     id: root
@@ -338,37 +339,14 @@ Item {
         }
     }
 
-    Dialog {
+    ScreenshotPreviewDialog {
         id: previewDialog
-        modal: true
-        title: "Screenshot preview"
-        width: 900
-        height: 620
-        anchors.centerIn: Overlay.overlay
-        standardButtons: Dialog.Close
-        background: Rectangle { color: settings.palette["#17181d"]; border.color: settings.palette["#383942"]; radius: settings.retroArcade ? settings.palette["panelRadius"] : 14 }
-        contentItem: ColumnLayout {
-            spacing: 8
-            Item {
-                Layout.fillWidth: true
-                Layout.fillHeight: true
-                Image { id: previewImage; anchors.fill: parent; source: root.selectedImage; sourceSize: Qt.size(1920, 1080); fillMode: Image.PreserveAspectFit; asynchronous: true; cache: false; autoTransform: false }
-                Label { anchors.centerIn: parent; visible: previewImage.status === Image.Error; text: "Preview unavailable. The image may be missing or exceed the image limit."; wrapMode: Text.WordWrap }
-            }
-            RowLayout {
-                Layout.fillWidth: true
-                Item { Layout.fillWidth: true }
-                Button {
-                    text: "Edit screenshot"
-                    enabled: root.selectedScreenshotId.length > 0 && previewImage.status === Image.Ready
-                    onClicked: {
-                        previewDialog.close()
-                        root.edit(root.selectedPath, root.selectedImage, root.selectedScreenshotId,
-                                  root.selectedPixelWidth, root.selectedPixelHeight)
-                    }
-                }
-            }
-        }
+        screenshotPath: root.selectedPath
+        screenshotImage: root.selectedImage
+        screenshotId: root.selectedScreenshotId
+        pixelWidth: root.selectedPixelWidth
+        pixelHeight: root.selectedPixelHeight
+        onEditRequested: function(path, image, id, width, height) { root.edit(path, image, id, width, height) }
     }
 
     Loader {
@@ -378,62 +356,13 @@ Item {
         onLoaded: if (item) item.ownerWindow = root.Window.window
     }
 
-    Popup {
+    ScreenshotBulkTagPopup {
         id: bulkTagPopup
-        objectName: "bulkTagPopup"
-        parent: Overlay.overlay
-        Material.theme: settings.darkTheme ? Material.Dark : Material.Light
-        Material.accent: settings.palette["accent"]
-        Material.foreground: settings.palette["#f2f1f4"]
-        onAboutToShow: {
-            if (!parent) return
-            const anchor = bulkTagButton.mapToItem(parent, 0, bulkTagButton.height)
-            x = Math.max(0, Math.min(parent.width - width, anchor.x))
-            y = Math.max(0, Math.min(parent.height - height, anchor.y))
-        }
-        width: 260
-        height: Math.min(340, tagOptions.implicitHeight + 20)
-        padding: 10
-        background: Rectangle { color: settings.palette["#191a20"]; border.color: settings.palette["#383942"]; radius: settings.retroArcade ? settings.palette["panelRadius"] : 10 }
-        contentItem: Flickable {
-            contentWidth: width
-            contentHeight: tagOptions.implicitHeight
-            clip: true
-            Column {
-                id: tagOptions
-                width: parent.width
-                Repeater {
-                    model: screenshots.tags
-                    delegate: RowLayout {
-                        required property var modelData
-                        readonly property string tagId: modelData.tagId
-                        readonly property string name: modelData.name
-                        width: tagOptions.width
-                        CheckBox {
-                            objectName: "bulkTagCheckBox_" + tagId
-                            Layout.fillWidth: true
-                            text: name
-                            checkState: {
-                                const state = root.assignmentState(tagId)
-                                return state === 2 ? Qt.PartiallyChecked : state === 1 ? Qt.Checked : Qt.Unchecked
-                            }
-                            tristate: true
-                            nextCheckState: function() { return checkState }
-                            onClicked: {
-                                const previousState = screenshots.tagAssignmentState(tagId, root.selectedIds)
-                                screenshots.setTagForScreenshots(root.selectedIds, tagId, previousState !== 1)
-                            }
-                        }
-                        ToolButton {
-                            text: "Remove"
-                            enabled: root.assignmentState(tagId) > 0
-                            onClicked: screenshots.setTagForScreenshots(root.selectedIds, tagId, false)
-                        }
-                    }
-                }
-                Label { visible: screenshots.tags.length === 0; text: "Create a tag first"; color: settings.palette["#9b9ca7"]; padding: 8 }
-            }
-        }
+        tags: screenshots.tags
+        anchorItem: bulkTagButton
+        assignmentRevision: root.tagAssignmentRevision
+        assignmentState: function(tagId) { return root.assignmentState(tagId) }
+        setTagForSelection: function(tagId, assigned) { screenshots.setTagForScreenshots(root.selectedIds, tagId, assigned) }
     }
 
     Dialog {

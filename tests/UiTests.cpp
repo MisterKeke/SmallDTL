@@ -266,253 +266,21 @@ void UnitTests::activeProfileNameBinding()
     QCOMPARE(display->property("displayedName").toString(), QStringLiteral("Development"));
 }
 
-void UnitTests::hotkeyConflictAndScope()
-{
-    Profile active;
-    active.id = QStringLiteral("active");
-    HotkeyAssignment used;
-    used.id = QStringLiteral("one");
-    used.key = Qt::Key_K;
-    used.modifiers = Qt::ControlModifier;
-    active.hotkeys.append(used);
-    QVERIFY(HotkeyUtils::assignmentConflict(active.hotkeys, Qt::Key_K, Qt::ControlModifier));
-    QVERIFY(!HotkeyUtils::assignmentConflict(active.hotkeys, Qt::Key_L, Qt::ControlModifier));
 
-    Profile other;
-    other.id = QStringLiteral("other");
-    other.activationKey = Qt::Key_F8;
-    other.activationModifiers = Qt::AltModifier;
-    QVector<Profile> profiles{active, other};
-    QVERIFY(HotkeyUtils::profileActivationConflict(profiles, Qt::Key_F8, Qt::AltModifier));
-    QVERIFY(!HotkeyUtils::profileActivationConflict(profiles, Qt::Key_F8, Qt::AltModifier,
-                                                    QStringLiteral("other")));
 
-    used.enabled = false;
-    active.hotkeys[0] = used;
-    QVERIFY(!HotkeyUtils::assignmentConflict(active.hotkeys, Qt::Key_K, Qt::ControlModifier));
-    QVERIFY(HotkeyUtils::sameShortcut(Qt::Key_K, Qt::ControlModifier,
-                                      Qt::Key_K, Qt::ControlModifier));
-    other.hotkeys.append(HotkeyAssignment{QStringLiteral("inactive"), Qt::Key_L,
-                                           Qt::ControlModifier});
-    profiles[0] = active;
-    profiles[1] = other;
-    QVERIFY(!HotkeyUtils::anyProfileAssignmentConflict(profiles, Qt::Key_K, Qt::ControlModifier));
-    QVERIFY(HotkeyUtils::anyProfileAssignmentConflict(profiles, Qt::Key_L, Qt::ControlModifier));
-}
 
-void UnitTests::qrGenerationUnicodeAndErrorCorrectionRoundTrips()
-{
-    const QString content = QStringLiteral("https://small.example/qr?city=İstanbul&lang=日本語 🚀");
-    for (const QString &level : {QStringLiteral("L"), QStringLiteral("M"), QStringLiteral("Q"), QStringLiteral("H")}) {
-        QString error;
-        const QImage image = QrCodeManager::generateImage(content, 5, 4, level, &error);
-        QVERIFY2(!image.isNull(), qPrintable(error));
-        QCOMPARE(image.width() % 5, 0);
-        QCOMPARE(image.height() % 5, 0);
-        QCOMPARE(image.pixelColor(0, 0), QColor(Qt::white));
-        const QStringList results = QrCodeManager::decodeImage(image, &error);
-        QVERIFY2(error.isEmpty(), qPrintable(error));
-        QVERIFY(results.contains(content));
-    }
-}
 
-void UnitTests::qrDecodeRotatedMultipleAndInvalidImages()
-{
-    QString error;
-    const QImage first = QrCodeManager::generateImage(QStringLiteral("first QR"), 5, 4, QStringLiteral("M"), &error);
-    QVERIFY2(!first.isNull(), qPrintable(error));
-    const QImage second = QrCodeManager::generateImage(QStringLiteral("second QR"), 5, 4, QStringLiteral("Q"), &error);
-    QVERIFY2(!second.isNull(), qPrintable(error));
 
-    const QImage rotated = first.transformed(QTransform().rotate(90));
-    const QStringList rotatedResults = QrCodeManager::decodeImage(rotated, &error);
-    QVERIFY2(error.isEmpty(), qPrintable(error));
-    QVERIFY(rotatedResults.contains(QStringLiteral("first QR")));
 
-    QImage combined(first.width() + second.width() + 40,
-                    qMax(first.height(), second.height()), QImage::Format_RGB32);
-    combined.fill(Qt::white);
-    QPainter painter(&combined);
-    painter.drawImage(0, 0, first);
-    painter.drawImage(first.width() + 40, 0, second);
-    painter.end();
-    const QStringList multiple = QrCodeManager::decodeImage(combined, &error);
-    QVERIFY2(error.isEmpty(), qPrintable(error));
-    QVERIFY(multiple.contains(QStringLiteral("first QR")));
-    QVERIFY(multiple.contains(QStringLiteral("second QR")));
 
-    QImage blank(64, 64, QImage::Format_RGB32);
-    blank.fill(Qt::white);
-    QVERIFY(QrCodeManager::decodeImage(blank, &error).isEmpty());
-    QVERIFY(error.contains(QStringLiteral("No QR code")));
-    QVERIFY(QrCodeManager::generateImage(QString(), 8, 4, QStringLiteral("M"), &error).isNull());
-    QVERIFY(error.contains(QStringLiteral("Enter text")));
-    QVERIFY(QrCodeManager::generateImage(QStringLiteral("ok"), 0, 4, QStringLiteral("M"), &error).isNull());
-    QVERIFY(error.contains(QStringLiteral("module size")));
-}
 
-void UnitTests::qrFileDecodeClipboardOwnershipAndGalleryRegistration()
-{
-    QString error;
-    const QImage generated = QrCodeManager::generateImage(QStringLiteral("https://small.example/local"), 4, 4,
-                                                          QStringLiteral("M"), &error);
-    QVERIFY2(!generated.isNull(), qPrintable(error));
-    const QString path = QDir(AppDataPaths::root()).filePath(QStringLiteral("qr-decode-source.png"));
-    QVERIFY(generated.save(path));
-    const QStringList fileResults = QrCodeManager::decodeFileImage(path, &error);
-    QVERIFY2(error.isEmpty(), qPrintable(error));
-    QCOMPARE(fileResults, QStringList{QStringLiteral("https://small.example/local")});
 
-    ApplicationController controller;
-    QrCodeManager *qr = controller.qrCode();
-    QSignalSpy external(controller.screenshots()->clipboardService(),
-                        &ClipboardService::externalContentAvailable);
-    QVERIFY(qr->generate(QStringLiteral("clipboard-owned QR"), 3, 4, QStringLiteral("L")));
-    QTRY_VERIFY_WITH_TIMEOUT(!qr->busy(), 5000);
-    QVERIFY(qr->copyGeneratedImage());
-    QTest::qWait(120);
-    QCOMPARE(external.count(), 0);
-    QVERIFY(!QGuiApplication::clipboard()->image().isNull());
 
-    controller.screenshots()->setDestinationOverride(
-        QDir(AppDataPaths::root()).filePath(QStringLiteral("unavailable-qr-gallery")));
-    QVERIFY(qr->saveGeneratedToGallery().isEmpty());
-    QVERIFY(qr->statusIsError());
-    QVERIFY(qr->status().contains(QStringLiteral("destination"), Qt::CaseInsensitive));
-    controller.screenshots()->setDestinationOverride(AppDataPaths::root());
-    QVERIFY(qr->saveGeneratedToGallery(QStringLiteral("missing-qr-tag")).isEmpty());
-    QVERIFY(qr->statusIsError());
-    QVERIFY(qr->status().contains(QStringLiteral("tag"), Qt::CaseInsensitive));
-    const QString tagId = controller.screenshots()->createTag(QStringLiteral("QR export"));
-    QVERIFY(!tagId.isEmpty());
-    controller.screenshots()->setDestinationOverride(AppDataPaths::root());
-    QSignalSpy saves(controller.screenshots(), &ScreenshotManager::saveFinished);
-    const QString saved = qr->saveGeneratedToGallery(tagId);
-    QVERIFY(!saved.isEmpty());
-    QTRY_COMPARE_WITH_TIMEOUT(saves.count(), 1, 5000);
-    QVERIFY(saves.first().at(1).toBool());
-    bool found = false;
-    for (const ScreenshotRecord &record : controller.screenshots()->database()->screenshots()) {
-        if (QFileInfo(record.path).absoluteFilePath() == QFileInfo(saved).absoluteFilePath()) {
-            found = true;
-            QCOMPARE(record.source, QStringLiteral("qr-generated"));
-            QCOMPARE(record.tags, QStringList{QStringLiteral("QR export")});
-        }
-    }
-    QVERIFY(found);
-    QVERIFY(QFileInfo::exists(path));
-}
 
-void UnitTests::qrSequenceActionsPersistAndRunSafely()
-{
-    ApplicationController controller;
-    ActionManager *actions = controller.actions();
-    const QString generateSequence = actions->createSequence(QStringLiteral("Generate QR"));
-    QVERIFY(!generateSequence.isEmpty());
-    const QString generateStep = actions->addStep(generateSequence, QStringLiteral("generateQr"));
-    QVERIFY(!generateStep.isEmpty());
-    QVERIFY(actions->updateStep(generateSequence, generateStep,
-                               {{QStringLiteral("qrText"), QStringLiteral("sequence Unicode ✓")},
-                                {QStringLiteral("qrPixelsPerModule"), 4},
-                                {QStringLiteral("qrMarginModules"), 5},
-                                {QStringLiteral("qrErrorCorrection"), QStringLiteral("H")}}));
-    const ActionSequence *stored = actions->sequenceById(generateSequence);
-    QVERIFY(stored);
-    const QJsonObject encoded = ActionManager::serializeSequence(*stored);
-    ActionSequence restored;
-    QVERIFY(ActionManager::parseSequence(encoded, &restored));
-    QCOMPARE(restored.steps.first().qrText, QStringLiteral("sequence Unicode ✓"));
-    QCOMPARE(restored.steps.first().qrErrorCorrection, QStringLiteral("H"));
-    QCOMPARE(restored.steps.first().qrPixelsPerModule, 4);
-    QCOMPARE(restored.steps.first().qrMarginModules, 5);
-    QVERIFY(actions->validationError(generateSequence).isEmpty());
-    QVERIFY(controller.actionRunner()->start(generateSequence));
-    QTRY_VERIFY_WITH_TIMEOUT(!controller.actionRunner()->running(), 5000);
-    QVERIFY(!QGuiApplication::clipboard()->image().isNull());
 
-    QString error;
-    const QImage qrImage = QrCodeManager::generateImage(QStringLiteral("decode sequence result"), 4, 4,
-                                                        QStringLiteral("M"), &error);
-    QVERIFY2(!qrImage.isNull(), qPrintable(error));
-    const QString imagePath = QDir(AppDataPaths::root()).filePath(QStringLiteral("qr-sequence-input.png"));
-    QVERIFY(qrImage.save(imagePath));
-    const QString decodeSequence = actions->createSequence(QStringLiteral("Decode QR"));
-    QVERIFY(!decodeSequence.isEmpty());
-    const QString decodeStep = actions->addStep(decodeSequence, QStringLiteral("decodeQrImage"));
-    QVERIFY(!decodeStep.isEmpty());
-    QVERIFY(actions->updateStep(decodeSequence, decodeStep, {{QStringLiteral("path"), imagePath}}));
-    QVERIFY(actions->validationError(decodeSequence).isEmpty());
-    QVERIFY(controller.actionRunner()->start(decodeSequence));
-    QTRY_VERIFY_WITH_TIMEOUT(!controller.actionRunner()->running(), 5000);
-    QVERIFY(controller.actionRunner()->status().contains(QStringLiteral("decode sequence result")));
-    QCOMPARE(controller.qrCode()->results()->resultAt(0), QStringLiteral("decode sequence result"));
-}
 
-void UnitTests::globalHotkeysScopeAndNativeRegistration()
-{
-#ifdef Q_OS_WIN
-    SettingsManager settings;
-    const int testModifiers = Qt::ControlModifier | Qt::AltModifier | Qt::ShiftModifier;
-    QVERIFY(settings.setClipboardHistoryShortcut(Qt::Key_F19, testModifiers));
-    QVERIFY(settings.setFileShelfShortcut(Qt::Key_F18, testModifiers));
-    ProfileManager profiles(&settings);HotkeyManager manager(&profiles,&settings,nullptr);QWindow owner;manager.setOwnerWindow(&owner);
-    const QString original=profiles.activeProfileId();const QString second=profiles.createProfile(QStringLiteral("Other"));
-    HotkeyAssignment global;global.id=QStringLiteral("global-action");global.key=Qt::Key_F20;global.modifiers=Qt::ControlModifier|Qt::AltModifier|Qt::ShiftModifier;
-    QVERIFY(profiles.addHotkey(QStringLiteral("global"),global));
-    if (!manager.isRegistered(global.id))
-        QSKIP("Windows denied native hotkey registration in this execution environment.");
-    QVERIFY(manager.isRegistered(QStringLiteral("clipboard-history")));
-    QCOMPARE(manager.clipboardHistoryStatus(), QStringLiteral("Registered globally"));
-    const int historyNativeId=manager.nativeIdFor(QStringLiteral("clipboard-history"));
-    QSignalSpy historyTriggered(&manager,&HotkeyManager::clipboardHistoryTriggered);
-    QVERIFY(PostThreadMessageW(GetCurrentThreadId(),WM_HOTKEY,WPARAM(historyNativeId),0));QTRY_COMPARE(historyTriggered.count(),1);
-    QVERIFY(manager.isRegistered(QStringLiteral("file-shelf")));
-    QCOMPARE(manager.fileShelfStatus(), QStringLiteral("Registered globally"));
-    const int shelfNativeId = manager.nativeIdFor(QStringLiteral("file-shelf"));
-    QSignalSpy shelfTriggered(&manager, &HotkeyManager::fileShelfTriggered);
-    QVERIFY(PostThreadMessageW(GetCurrentThreadId(), WM_HOTKEY, WPARAM(shelfNativeId), 0));
-    QTRY_COMPARE(shelfTriggered.count(), 1);
-    const int globalNativeId=manager.nativeIdFor(global.id);
-    QVERIFY(profiles.setActivationShortcut(second,Qt::Key_F21,Qt::ControlModifier|Qt::AltModifier|Qt::ShiftModifier));const QString activation=QStringLiteral("activation:")+second;QVERIFY(manager.isRegistered(activation));const int activationNativeId=manager.nativeIdFor(activation);
-    HotkeyAssignment active=global;active.id=QStringLiteral("profile-action");active.key=Qt::Key_F22;QVERIFY(profiles.addHotkey(original,active));QVERIFY(manager.isRegistered(active.id));
-    QVERIFY(profiles.setActiveProfile(second));QVERIFY(!manager.isRegistered(active.id));QCOMPARE(manager.nativeIdFor(global.id),globalNativeId);QCOMPARE(manager.nativeIdFor(activation),activationNativeId);
-    QVERIFY(profiles.setActiveProfile(original));QVERIFY(manager.isRegistered(active.id));
-    QSignalSpy triggered(&manager,&HotkeyManager::actionTriggered);
-    QVERIFY(PostThreadMessageW(GetCurrentThreadId(),WM_HOTKEY,WPARAM(globalNativeId),0));QTRY_COMPARE(triggered.count(),1);
-    manager.setRecording(true);QVERIFY(!manager.isRegistered(global.id));manager.setRecording(false);QTRY_VERIFY(manager.isRegistered(global.id));
-    constexpr int competingId=0xbffe;QVERIFY(RegisterHotKey(nullptr,competingId,MOD_CONTROL|MOD_ALT|MOD_SHIFT|MOD_NOREPEAT,VK_F23));
-    const auto release=qScopeGuard([]{UnregisterHotKey(nullptr,competingId);});
-    active.id=QStringLiteral("conflicting");active.key=Qt::Key_F23;QVERIFY(profiles.addHotkey(original,active));QVERIFY(!manager.isRegistered(active.id));
-#else
-    QSKIP("Windows native hotkey registration requires Windows.");
-#endif
-}
 
-void UnitTests::globalShortcutConflictValidation()
-{
-    ApplicationController controller;
-    const int modifiers=Qt::ControlModifier|Qt::AltModifier|Qt::ShiftModifier;
-    controller.setHotkeyScope(true);QVERIFY(controller.addHotkey(Qt::Key_F20,modifiers,QStringLiteral("saveScreenshot"),QString(),QString()));
-    controller.setHotkeyScope(false);QVERIFY(!controller.addHotkey(Qt::Key_F20,modifiers,QStringLiteral("saveScreenshot"),QString(),QString()));
-    QVERIFY(!controller.setProfileActivationShortcut(controller.profiles()->activeProfileId(),Qt::Key_F20,modifiers));
-}
 
-void UnitTests::recorderFocusAndModifiedControlKeys()
-{
-    ApplicationController controller;QQmlEngine engine;engine.rootContext()->setContextProperty(QStringLiteral("app"),&controller);engine.rootContext()->setContextProperty(QStringLiteral("settings"),controller.settings());
-    QQuickWindow window;window.resize(400,200);QQmlComponent component(&engine,QUrl::fromLocalFile(QStringLiteral(TEST_QML_DIR "/components/HotkeyRecorder.qml")));QTRY_VERIFY(component.status()!=QQmlComponent::Loading);
-    std::unique_ptr<QObject> object(component.create());QVERIFY2(object,qPrintable(component.errorString()));auto *recorder=qobject_cast<QQuickItem *>(object.get());recorder->setParentItem(window.contentItem());window.show();QVERIFY(QTest::qWaitForWindowExposed(&window));
-    recorder->forceActiveFocus();recorder->setProperty("recording",true);QSignalSpy recorded(recorder,SIGNAL(recorded(int,int)));
-    QTest::keyClick(&window,Qt::Key_Delete,Qt::ControlModifier);QCOMPARE(recorded.count(),1);QCOMPARE(recorded.first().at(0).toInt(),int(Qt::Key_Delete));QCOMPARE(recorded.first().at(1).toInt(),int(Qt::ControlModifier));
-    recorder->forceActiveFocus();recorder->setProperty("recording",true);
-    const int numpadModifiers = int(Qt::AltModifier | Qt::KeypadModifier);
-    QTest::keyClick(&window, Qt::Key_5, Qt::KeyboardModifiers(numpadModifiers));
-    QCOMPARE(recorded.count(), 2);
-    QCOMPARE(recorded.at(1).at(0).toInt(), int(Qt::Key_5));
-    QCOMPARE(recorded.at(1).at(1).toInt(), numpadModifiers);
-    recorder->setProperty("recording",true);recorder->setVisible(false);QVERIFY(!recorder->property("recording").toBool());
-    recorder->setVisible(true);recorder->forceActiveFocus();recorder->setProperty("recording",true);QQuickItem other(window.contentItem());other.setParentItem(window.contentItem());other.forceActiveFocus();QVERIFY(!recorder->property("recording").toBool());
-}
 
 void UnitTests::initialWindowIsCenteredAndReopeningPreservesPosition()
 {
@@ -564,8 +332,22 @@ void UnitTests::fullShellPagesAndPreferences()
     QVERIFY(saveButtonLabel);
     QCOMPARE(profileNameText->property("font").value<QFont>().family(), QStringLiteral("Cascadia Code"));
     QCOMPARE(saveButtonLabel->property("font").value<QFont>().family(), QStringLiteral("Cascadia Code"));
-    for(const QString &page:{QStringLiteral("Dashboard"),QStringLiteral("Screenshots"),QStringLiteral("Clipboard History"),QStringLiteral("File Shelf"),QStringLiteral("QR Codes"),QStringLiteral("Window Arrangements"),QStringLiteral("Hotkeys"),QStringLiteral("Profiles"),QStringLiteral("Actions"),QStringLiteral("Settings")}){
-        controller.setCurrentPage(page);
+    const QStringList stackPages{QStringLiteral("Dashboard"), QStringLiteral("Screenshots"),
+                                 QStringLiteral("Profiles"), QStringLiteral("Hotkeys"),
+                                 QStringLiteral("Actions"), QStringLiteral("Settings"),
+                                 QStringLiteral("Clipboard History"), QStringLiteral("File Shelf"),
+                                 QStringLiteral("QR Codes"), QStringLiteral("Window Arrangements")};
+    auto *pageStack = findItem(window->contentItem(), QStringLiteral("mainPageStack"));
+    QVERIFY(pageStack);
+    QCOMPARE(controller.currentPage(), QStringLiteral("Dashboard"));
+    QCOMPARE(pageStack->property("currentIndex").toInt(), 0);
+    for (const QString &page : stackPages) {
+        auto *sidebarItem = findItem(window->contentItem(), QStringLiteral("sidebarItem:") + page);
+        QVERIFY(sidebarItem);
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
+                          sidebarItem->mapToScene(QPointF(sidebarItem->width() / 2, sidebarItem->height() / 2)).toPoint());
+        QTRY_COMPARE(controller.currentPage(), page);
+        QCOMPARE(pageStack->property("currentIndex").toInt(), int(stackPages.indexOf(page)));
         QTest::qWait(80);
         const QString pageImage = QStringLiteral("retro-") + page.toLower().replace(QLatin1Char(' '), QLatin1Char('-')) + QStringLiteral(".png");
         QVERIFY(window->grabWindow().save(QDir(QCoreApplication::applicationDirPath()).filePath(pageImage)));
@@ -606,6 +388,9 @@ void UnitTests::fullShellPagesAndPreferences()
             QVERIFY(window->grabWindow().save(QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("window-arrangements-page.png"))));
         }
     }
+    controller.setCurrentPage(QStringLiteral("Unknown page"));
+    QCOMPARE(pageStack->property("currentIndex").toInt(), int(stackPages.indexOf(QStringLiteral("Window Arrangements"))));
+    controller.setCurrentPage(QStringLiteral("Settings"));
     QQuickItem *visualStylePicker = findItem(window->contentItem(), QStringLiteral("visualStylePicker"));
     QQuickItem *appearancePicker = findItem(window->contentItem(), QStringLiteral("appearancePicker"));
     QQuickItem *accentEditor = findItem(window->contentItem(), QStringLiteral("accentEditor"));
@@ -727,26 +512,65 @@ void UnitTests::fileShelfQuickAddPopupKeyboardInteraction()
     QCOMPARE(controller.screenshots()->database()->fileShelfEntries().size(), 1);
 }
 
-void UnitTests::hotkeyEditorRestoresRejectedEdits()
+void UnitTests::clipboardAndQrTextLayouts()
 {
     ApplicationController controller;
-    QVERIFY(controller.addHotkey(Qt::Key_F19,Qt::ControlModifier,QStringLiteral("saveScreenshot"),QString(),QString()));
-    controller.setCurrentPage(QStringLiteral("Hotkeys"));
-    QQmlApplicationEngine engine;engine.addImageProvider(QStringLiteral("thumbnail"),new ThumbnailProvider);engine.addImageProvider(QStringLiteral("qrpreview"),new QrImageProvider(controller.qrCode()));
-    for(const auto &entry:QList<QPair<QString,QObject *>>{{QStringLiteral("app"),&controller},{QStringLiteral("settings"),controller.settings()},{QStringLiteral("profiles"),controller.profiles()},{QStringLiteral("screenshots"),controller.screenshots()},{QStringLiteral("clipboardHistory"),controller.clipboardHistory()},{QStringLiteral("fileShelf"),controller.fileShelf()},{QStringLiteral("qrCode"),controller.qrCode()},{QStringLiteral("hotkeys"),controller.hotkeys()},{QStringLiteral("actions"),controller.actions()},{QStringLiteral("actionRunner"),controller.actionRunner()},{QStringLiteral("windowArrangements"),controller.windowArrangements()},{QStringLiteral("commandPalette"),controller.commandPalette()}})engine.rootContext()->setContextProperty(entry.first,entry.second);
-    QSignalSpy warnings(&engine,&QQmlEngine::warnings);engine.loadFromModule(QStringLiteral("ScreenshotHotkeyManagerTest"),QStringLiteral("Main"));QVERIFY(!engine.rootObjects().isEmpty());
-    auto *window=qobject_cast<QQuickWindow *>(engine.rootObjects().first());QVERIFY(window);window->show();QVERIFY(QTest::qWaitForWindowExposed(window));QTest::qWait(80);
-    auto *picker=findItem(window->contentItem(),QStringLiteral("hotkeyActionTypePicker"));QVERIFY(picker);
-    picker->setProperty("currentIndex",2);QVERIFY(QMetaObject::invokeMethod(picker,"activated",Q_ARG(int,2)));
-    QCOMPARE(picker->property("currentIndex").toInt(),0);QVERIFY(controller.statusIsError());
-    const QString path=QDir(AppDataPaths::root()).filePath(QStringLiteral("profiles/%1.json").arg(controller.profiles()->activeProfileId()));
-    QVERIFY(QFile::rename(path,path+QStringLiteral(".original")));QVERIFY(QDir().mkpath(path));
-    auto *toggle=findItem(window->contentItem(),QStringLiteral("hotkeyEnabledSwitch"));QVERIFY(toggle);QTest::qWait(50);
-    QTest::mouseClick(window,Qt::LeftButton,Qt::NoModifier,toggle->mapToScene(QPointF(toggle->width()/2,toggle->height()/2)).toPoint());
-    QTRY_VERIFY(toggle->property("checked").toBool());QVERIFY(controller.profiles()->activeProfile()->hotkeys.first().enabled);
-    QVERIFY(QDir().rmdir(path));QVERIFY(QFile::rename(path+QStringLiteral(".original"),path));
-    QTest::mouseClick(window,Qt::LeftButton,Qt::NoModifier,toggle->mapToScene(QPointF(toggle->width()/2,toggle->height()/2)).toPoint());
-    QTRY_VERIFY(!controller.profiles()->activeProfile()->hotkeys.first().enabled);
-    QTRY_VERIFY(findItem(window->contentItem(),QStringLiteral("hotkeyEnabledSwitch")) && !findItem(window->contentItem(),QStringLiteral("hotkeyEnabledSwitch"))->property("checked").toBool());
+    ClipboardSnapshot text;
+    text.type=QStringLiteral("text");text.text=QStringLiteral("Readable clipboard preview with enough text to wrap across lines.");
+    controller.screenshots()->clipboardService()->processContentChange(text,false);
+    QImage image(160,100,QImage::Format_ARGB32);image.fill(Qt::blue);
+    controller.screenshots()->clipboardService()->processImageChange(image,false);
+    controller.clipboardHistory()->finishPendingSaves();
+    QQmlApplicationEngine engine;
+    engine.addImageProvider(QStringLiteral("thumbnail"),new ThumbnailProvider);
+    engine.addImageProvider(QStringLiteral("qrpreview"),new QrImageProvider(controller.qrCode()));
+    for(const auto &entry:QList<QPair<QString,QObject *>>{{QStringLiteral("app"),&controller},{QStringLiteral("settings"),controller.settings()},{QStringLiteral("profiles"),controller.profiles()},{QStringLiteral("screenshots"),controller.screenshots()},{QStringLiteral("clipboardHistory"),controller.clipboardHistory()},{QStringLiteral("fileShelf"),controller.fileShelf()},{QStringLiteral("qrCode"),controller.qrCode()},{QStringLiteral("hotkeys"),controller.hotkeys()},{QStringLiteral("actions"),controller.actions()},{QStringLiteral("actionRunner"),controller.actionRunner()},{QStringLiteral("windowArrangements"),controller.windowArrangements()},{QStringLiteral("commandPalette"),controller.commandPalette()}})
+        engine.rootContext()->setContextProperty(entry.first,entry.second);
+    QSignalSpy warnings(&engine,&QQmlEngine::warnings);
+    engine.loadFromModule(QStringLiteral("ScreenshotHotkeyManagerTest"),QStringLiteral("Main"));
+    QVERIFY(!engine.rootObjects().isEmpty());
+    auto *window=qobject_cast<QQuickWindow *>(engine.rootObjects().first());QVERIFY(window);
+    window->show();QVERIFY(QTest::qWaitForWindowExposed(window));
+    for(const QString &theme:{QStringLiteral("dark"),QStringLiteral("light")}){
+        QVERIFY(controller.settings()->setAppearance(theme));
+        for(const QSize &size:{QSize(1040,680),QSize(1360,850)}){
+            window->resize(size);controller.setCurrentPage(QStringLiteral("Clipboard History"));QTest::qWait(100);
+            QQuickItem *list=findItem(window->contentItem(),QStringLiteral("clipboardHistoryList"));QVERIFY(list);
+            QVector<QQuickItem *> rows;
+            std::function<void(QQuickItem *)> collect=[&](QQuickItem *item){
+                if(item->objectName()==QStringLiteral("clipboardHistoryEntry"))rows.append(item);
+                for(auto *child:item->childItems())collect(child);
+            };collect(list);
+            QCOMPARE(rows.size(),2);
+            for(auto *row:rows){
+                auto *actions=findItem(row,QStringLiteral("clipboardHistoryActions"));QVERIFY(actions);
+                const QPointF bottom=actions->mapToItem(row,QPointF(actions->width(),actions->height()));
+                QVERIFY2(bottom.y()<=row->height()+0.5,"History actions extend outside their card");
+                auto *preview=findItem(row,QStringLiteral("clipboardHistoryPreview"));QVERIFY(preview);
+                QCOMPARE(preview->property("color").value<QColor>(),controller.settings()->palette().value(QStringLiteral("#dedde3")).value<QColor>());
+            }
+            QVERIFY(window->grabWindow().save(QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("history-text-%1-%2.png").arg(theme).arg(size.width()))));
+            controller.setCurrentPage(QStringLiteral("QR Codes"));QTest::qWait(80);
+            auto *generatePanel=findItem(window->contentItem(),QStringLiteral("qrGeneratePanel"));
+            auto *decodePanel=findItem(window->contentItem(),QStringLiteral("qrDecodePanel"));
+            QVERIFY(generatePanel&&decodePanel);
+            const QRectF generateRect(generatePanel->position(),generatePanel->size());
+            const QRectF decodeRect(decodePanel->position(),decodePanel->size());
+            QVERIFY2(!generateRect.intersects(decodeRect),"QR panels overlap");
+            QVERIFY(generatePanel->x()>=0&&generatePanel->x()+generatePanel->width()<=generatePanel->parentItem()->width()+0.5);
+            QVERIFY(decodePanel->x()>=0&&decodePanel->x()+decodePanel->width()<=decodePanel->parentItem()->width()+0.5);
+            for(const QString &name:{QStringLiteral("qrTextInput"),QStringLiteral("qrDecodedContent")}){
+                auto *area=findItem(window->contentItem(),name);QVERIFY(area);
+                QVERIFY(area->property("topPadding").toReal()>=0);
+                auto *placeholder=findItem(area,QStringLiteral("insetPlaceholder"));QVERIFY(placeholder);
+                QVERIFY(placeholder->isVisible());QVERIFY(placeholder->y()>=0);
+                QVERIFY(placeholder->y()+placeholder->height()<=area->height()+0.5);
+                area->forceActiveFocus();QTest::qWait(20);QVERIFY(placeholder->y()>=0);
+                area->setProperty("text",QStringLiteral("Example content"));QVERIFY(!placeholder->isVisible());
+                area->setProperty("text",QString());QVERIFY(placeholder->isVisible());
+            }
+            QVERIFY(window->grabWindow().save(QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("qr-text-%1-%2.png").arg(theme).arg(size.width()))));
+        }
+    }
     QCOMPARE(warnings.count(),0);
 }

@@ -1,4 +1,5 @@
 #include "ClipboardHistoryManager.h"
+#include "ClipboardHistoryPayloadStore.h"
 
 #include "../app/AppDataPaths.h"
 #include "../storage/ThumbnailCache.h"
@@ -23,8 +24,8 @@
 #include <QtConcurrent>
 
 namespace {
-constexpr qint64 MaximumImageBytes = 256LL * 1024 * 1024;
-constexpr qint64 MaximumImagePixels = 64LL * 1024 * 1024;
+constexpr qint64 MaximumImageBytes = ClipboardHistoryPayloadStore::MaximumImageBytes;
+constexpr qint64 MaximumImagePixels = ClipboardHistoryPayloadStore::MaximumImagePixels;
 constexpr qint64 MaximumPendingImageBytes = 512LL * 1024 * 1024;
 constexpr int MaximumImageQueue = 8;
 
@@ -290,23 +291,13 @@ void ClipboardHistoryManager::maintainStorage(bool compact, bool clearThumbnails
     m_maintenanceBusy = true;
     m_maintenanceWatcher.setFuture(QtConcurrent::run([keep, directory, databasePath, thumbnailDirectory, cutoff, compact, clearThumbnails] {
         MaintenanceResult result;
-        qint64 bytes = 0;
-        static const QRegularExpression uuid(QStringLiteral("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\\.png$"));
-        if (QFileInfo(directory).isSymLink() || QFileInfo(directory).isJunction()) {
-            result.error = QStringLiteral("The history payload directory is a link; automatic cleanup was refused.");
+        const auto payloads = ClipboardHistoryPayloadStore::reconcile(directory, keep, cutoff);
+        if (!payloads.error.isEmpty()) {
+            result.error = payloads.error;
             return result;
         }
-        QDirIterator files(directory, QDir::Files | QDir::NoDotAndDotDot | QDir::Hidden | QDir::System);
-        while (files.hasNext()) {
-            files.next();
-            const QFileInfo file = files.fileInfo();
-            if (file.isSymLink() || !uuid.match(file.fileName()).hasMatch()) continue;
-            if (!keep.contains(file.completeBaseName()) && file.lastModified().toUTC() < cutoff) {
-                if (QFile::remove(file.absoluteFilePath())) continue;
-                result.failures.append(file.absoluteFilePath());
-            }
-            bytes += file.size();
-        }
+        const qint64 bytes = payloads.imageBytes;
+        result.failures.append(payloads.failures);
         if (compact) {
             ApplicationDatabase database(databasePath);
             if (!database.initialize() || !database.compact()) result.error = database.lastError();
@@ -442,41 +433,8 @@ ClipboardHistoryManager::ImageResult ClipboardHistoryManager::writeHistoryImage(
 {
     ImageResult result;
     result.generation = event.generation;
-    QImage image = event.image.convertToFormat(QImage::Format_RGBA8888);
-    if (image.isNull() || qint64(image.width()) * image.height() > MaximumImagePixels || image.sizeInBytes() > MaximumImageBytes) {
-        result.error = QStringLiteral("Clipboard image exceeds the 64 megapixel / 256 MiB history limit.");
-        return result;
-    }
-    QCryptographicHash hash(QCryptographicHash::Sha256);
-    hash.addData(QByteArrayLiteral("image:"));
-    hash.addData(QByteArray::number(image.width()));
-    hash.addData(QByteArrayLiteral("x"));
-    hash.addData(QByteArray::number(image.height()));
-    const qsizetype rowBytes = qsizetype(image.width()) * 4;
-    for (int y = 0; y < image.height(); ++y)
-        hash.addData(QByteArrayView(reinterpret_cast<const char *>(image.constScanLine(y)), rowBytes));
-
-    QDir().mkpath(storageDirectory);
-    const QString path = QDir(storageDirectory).filePath(event.id + QStringLiteral(".png"));
-    QSaveFile file(path);
-    if (!file.open(QIODevice::WriteOnly)) {
-        result.error = file.errorString();
-        return result;
-    }
-    QImageWriter writer(&file, QByteArrayLiteral("png"));
-    if (!writer.write(image) || !file.commit()) {
-        result.error = writer.errorString().isEmpty() ? file.errorString() : writer.errorString();
-        file.cancelWriting();
-        return result;
-    }
-    result.record.id = event.id;
-    result.record.type = QStringLiteral("image");
-    result.record.capturedAt = event.capturedAt;
-    result.record.fingerprint = QString::fromLatin1(hash.result().toHex());
-    result.record.payloadPath = QFileInfo(path).absoluteFilePath();
-    result.record.sizeBytes = QFileInfo(path).size();
-    result.record.width = image.width();
-    result.record.height = image.height();
+    result.record = ClipboardHistoryPayloadStore::writeImage(event.id, event.image, event.capturedAt,
+                                                             storageDirectory, &result.error);
     return result;
 }
 
@@ -520,36 +478,10 @@ void ClipboardHistoryManager::cleanupRetention()
     const QVector<ClipboardHistoryRecord> records = m_database->clipboardHistoryMetadata();
     if (records.isEmpty())
         return;
-    const QDateTime cutoff = QDateTime::currentDateTimeUtc().addDays(-m_settings->clipboardHistoryRetentionDays());
-    QStringList removeIds;
-    QSet<QString> selected;
-    qint64 bytes = 0;
-    for (const ClipboardHistoryRecord &record : records) {
-        const QDateTime captured = QDateTime::fromString(record.capturedAt, Qt::ISODateWithMs).toUTC();
-        if (!record.pinned && captured.isValid() && captured < cutoff) {
-            selected.insert(record.id);
-            removeIds.append(record.id);
-        } else if (record.type == QStringLiteral("image")) {
-            bytes += record.sizeBytes;
-        }
-    }
-    int count = records.size() - selected.size();
-    const qint64 maximumBytes = qint64(m_settings->clipboardHistoryStorageLimitMB()) * 1024 * 1024;
-    QVector<ClipboardHistoryRecord> oldest = records;
-    std::stable_sort(oldest.begin(), oldest.end(), [](const auto &a, const auto &b) {
-        return a.capturedAt < b.capturedAt;
-    });
-    for (const ClipboardHistoryRecord &record : oldest) {
-        if (record.pinned || selected.contains(record.id))
-            continue;
-        if (count <= m_settings->clipboardHistoryRetentionCount() && bytes <= maximumBytes)
-            break;
-        selected.insert(record.id);
-        removeIds.append(record.id);
-        --count;
-        if (record.type == QStringLiteral("image"))
-            bytes -= record.sizeBytes;
-    }
+    const QStringList removeIds = ClipboardHistoryPayloadStore::retentionIds(
+        records, m_settings->clipboardHistoryRetentionDays(), m_settings->clipboardHistoryRetentionCount(),
+        qint64(m_settings->clipboardHistoryStorageLimitMB()) * 1024 * 1024,
+        QDateTime::currentDateTimeUtc());
     if (removeIds.isEmpty())
         return;
     QVector<ClipboardHistoryRecord> removed;
@@ -563,25 +495,13 @@ void ClipboardHistoryManager::cleanupRetention()
 
 void ClipboardHistoryManager::deleteOwnedPayloads(const QVector<ClipboardHistoryRecord> &records)
 {
-    for (const ClipboardHistoryRecord &record : records)
-        if (ownsPayload(record) && QFileInfo::exists(record.payloadPath) && !QFile::remove(record.payloadPath)) {
-            emit messageChanged(QStringLiteral("History entry removed, but its image could not be deleted. Storage maintenance will retry: %1").arg(record.payloadPath), true);
-        }
+    for (const QString &path : ClipboardHistoryPayloadStore::deleteOwned(records, m_storageDirectory))
+        emit messageChanged(QStringLiteral("History entry removed, but its image could not be deleted. Storage maintenance will retry: %1").arg(path), true);
 }
 
 bool ClipboardHistoryManager::ownsPayload(const ClipboardHistoryRecord &record) const
 {
-    if (QFileInfo(m_storageDirectory).isSymLink() || QFileInfo(m_storageDirectory).isJunction()) return false;
-    if (record.type != QStringLiteral("image") || record.id.isEmpty() || record.payloadPath.isEmpty())
-        return false;
-    static const QRegularExpression uuidPattern(QStringLiteral("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\\.png$"));
-    const QFileInfo payload(record.payloadPath);
-    if (!uuidPattern.match(payload.fileName()).hasMatch() || payload.fileName() != record.id + QStringLiteral(".png"))
-        return false;
-    const QString expectedDirectory = QDir::cleanPath(QFileInfo(m_storageDirectory).absoluteFilePath());
-    const QString actualDirectory = QDir::cleanPath(payload.absolutePath());
-    return actualDirectory.compare(expectedDirectory, Qt::CaseInsensitive) == 0 &&
-           QDir::cleanPath(payload.absoluteFilePath()) == QDir(expectedDirectory).filePath(payload.fileName());
+    return ClipboardHistoryPayloadStore::owns(record, m_storageDirectory);
 }
 
 bool ClipboardHistoryManager::hasMissingFiles(const ClipboardHistoryRecord &record, QStringList *missing) const

@@ -47,11 +47,12 @@ file(MAKE_DIRECTORY "${SMALLDTL_THIRD_PARTY_LICENSE_DIR}")
 configure_file("${zxing_cpp_SOURCE_DIR}/LICENSE"
                "${SMALLDTL_THIRD_PARTY_LICENSE_DIR}/ZXing-C++-Apache-2.0.txt" COPYONLY)
 
-qt_add_executable(ScreenshotHotkeyManager WIN32
-    src/main.cpp
+set(SMALLDTL_APP_SOURCES
     src/app/AppDataPaths.h
     src/app/AppDataPaths.cpp
     src/actions/ActionManager.h
+    src/actions/ActionSequenceCodec.h
+    src/actions/ActionSequenceCodec.cpp
     src/actions/ActionDefinition.h
     src/app/JsonValidation.h
     src/screenshots/ThumbnailProvider.h
@@ -62,20 +63,35 @@ qt_add_executable(ScreenshotHotkeyManager WIN32
     src/app/ApplicationController.cpp
     src/app/CommandPaletteManager.h
     src/app/CommandPaletteManager.cpp
+    src/app/CommandPaletteSearch.h
+    src/app/CommandPaletteSearch.cpp
+    src/app/CommandPaletteDispatcher.h
+    src/app/CommandPaletteDispatcher.cpp
+    src/app/TrayMenuBuilder.h
+    src/app/TrayMenuBuilder.cpp
     src/clipboard/ClipboardService.h
     src/clipboard/ClipboardService.cpp
     src/clipboard/ClipboardHistoryManager.h
     src/clipboard/ClipboardHistoryManager.cpp
+    src/clipboard/ClipboardHistoryPayloadStore.h
+    src/clipboard/ClipboardHistoryPayloadStore.cpp
     src/fileshelf/FileShelfManager.h
     src/fileshelf/FileShelfManager.cpp
+    src/fileshelf/FileShelfTransfer.h
+    src/fileshelf/FileShelfTransfer.cpp
     src/settings/SettingsManager.h
     src/settings/SettingsManager.cpp
+    src/settings/ThemePalette.h
+    src/settings/ThemePalette.cpp
     src/profiles/ProfileManager.h
     src/profiles/ProfileManager.cpp
+    src/profiles/ProfileJsonCodec.h
+    src/profiles/ProfileJsonCodec.cpp
     src/screenshots/ScreenshotManager.h
     src/screenshots/ScreenshotManager.cpp
     src/storage/ApplicationDatabase.h
     src/storage/ApplicationDatabase.cpp
+    src/storage/ApplicationDatabaseMigrations.cpp
     src/storage/StorageMaintenance.cpp
     src/storage/ClipboardRepository.cpp
     src/storage/FileShelfRepository.cpp
@@ -85,11 +101,24 @@ qt_add_executable(ScreenshotHotkeyManager WIN32
     src/screenshots/ScreenshotEditorImage.cpp
     src/qrcode/QrCodeManager.h
     src/qrcode/QrCodeManager.cpp
+    src/qrcode/QrCodeCodec.h
+    src/qrcode/QrCodeCodec.cpp
+    src/qrcode/QrCodeLimits.h
     src/windows/WindowArrangementGeometry.h
     src/windows/WindowArrangementManager.h
     src/windows/WindowArrangementManager.cpp
+    src/windows/WindowArrangementTypes.h
+    src/windows/WindowArrangementNative.h
+    src/windows/WindowArrangementNative.cpp
+    src/windows/WindowArrangementStore.cpp
     src/hotkeys/HotkeyManager.h
     src/hotkeys/HotkeyManager.cpp
+    src/hotkeys/BuiltinShortcuts.h
+)
+
+qt_add_executable(ScreenshotHotkeyManager WIN32
+    src/main.cpp
+    ${SMALLDTL_APP_SOURCES}
 )
 
 set_target_properties(ScreenshotHotkeyManager PROPERTIES OUTPUT_NAME SmallDTL)
@@ -103,11 +132,9 @@ if(WIN32)
     target_sources(ScreenshotHotkeyManager PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/SmallDTL.rc")
 endif()
 
-qt_add_qml_module(ScreenshotHotkeyManager
-    URI ScreenshotHotkeyManager
-    VERSION 1.0
-    QML_FILES
+set(SMALLDTL_QML_FILES
         qml/Main.qml
+        qml/PageDefinitions.js
         qml/components/CustomCursor.qml
         qml/components/CommandPalettePopup.qml
         qml/components/RetroFontScope.qml
@@ -115,7 +142,19 @@ qt_add_qml_module(ScreenshotHotkeyManager
         qml/components/HotkeyRecorder.qml
         qml/components/ValueComboBox.qml
         qml/components/HistoryClearDialog.qml
+        qml/components/ActionStepEditor.qml
+        qml/components/BuiltinShortcutRow.qml
+        qml/components/HotkeyActionTargetPicker.qml
+        qml/components/ScreenshotPreviewDialog.qml
+        qml/components/DetachedClipboardHistoryWindow.qml
+        qml/components/DetachedFileShelfWindow.qml
+        qml/components/DetachedFileShelfQuickAddWindow.qml
+        qml/components/WindowArrangementPreview.qml
+        qml/components/ScreenshotBulkTagPopup.qml
+        qml/components/FileShelfTransferConflictDialog.qml
+        qml/components/FileShelfOperationResultDialog.qml
         qml/components/ScreenshotEditor.qml
+        qml/components/ScreenshotEditorViewport.qml
         qml/components/InsetTextArea.qml
         qml/pages/DashboardPage.qml
         qml/pages/ScreenshotsPage.qml
@@ -127,14 +166,22 @@ qt_add_qml_module(ScreenshotHotkeyManager
         qml/pages/FileShelfPage.qml
         qml/pages/QrCodePage.qml
         qml/pages/WindowArrangementsPage.qml
-    RESOURCES
-        qml/assets/SmallDTL.ico
+)
+
+set(SMALLDTL_QML_RESOURCES
         qml/assets/SmallDTL.png
         qml/assets/retro-header.svg
         qml/assets/retro-sidebar.svg
         qml/assets/retro-crt.svg
         qml/assets/fonts/CascadiaCode.ttf
         qml/assets/fonts/LICENSE-CASCADIA-CODE.txt
+)
+
+qt_add_qml_module(ScreenshotHotkeyManager
+    URI ScreenshotHotkeyManager
+    VERSION 1.0
+    QML_FILES ${SMALLDTL_QML_FILES}
+    RESOURCES ${SMALLDTL_QML_RESOURCES} qml/assets/SmallDTL.ico
 )
 
 target_link_libraries(ScreenshotHotkeyManager PRIVATE
@@ -166,6 +213,12 @@ if(BUILD_TESTING)
     endif()
     qt_add_executable(ScreenshotHotkeyManagerTests
         tests/UnitTests.cpp
+        tests/QrCodeTests.cpp
+        tests/HotkeyTests.cpp
+        tests/AutomaticScreenshotTests.cpp
+        tests/FileShelfTransferTests.cpp
+        tests/ScreenshotEditorTests.cpp
+        tests/ProfileSettingsTests.cpp
         tests/MaintenanceTests.cpp
         tests/ReviewRegressionTests.cpp
         tests/CommandPaletteTests.cpp
@@ -178,44 +231,7 @@ if(BUILD_TESTING)
         tests/UiTests.cpp
         tests/ScreenshotTests.cpp
         tests/ClipboardTests.cpp
-        src/app/ApplicationController.h
-        src/app/ApplicationController.cpp
-        src/app/CommandPaletteManager.h
-        src/app/CommandPaletteManager.cpp
-        src/clipboard/ClipboardService.h
-        src/clipboard/ClipboardService.cpp
-        src/clipboard/ClipboardHistoryManager.h
-        src/clipboard/ClipboardHistoryManager.cpp
-        src/fileshelf/FileShelfManager.h
-        src/fileshelf/FileShelfManager.cpp
-        src/hotkeys/HotkeyManager.h
-        src/hotkeys/HotkeyManager.cpp
-        src/app/AppDataPaths.h
-        src/app/AppDataPaths.cpp
-        src/actions/ActionManager.h
-        src/actions/ActionManager.cpp
-        src/actions/ActionSequenceRunner.h
-        src/actions/ActionSequenceRunner.cpp
-        src/settings/SettingsManager.h
-        src/settings/SettingsManager.cpp
-        src/profiles/ProfileManager.h
-        src/profiles/ProfileManager.cpp
-        src/screenshots/ScreenshotManager.h
-        src/screenshots/ScreenshotManager.cpp
-        src/storage/ApplicationDatabase.h
-        src/storage/ApplicationDatabase.cpp
-        src/storage/StorageMaintenance.cpp
-        src/storage/ClipboardRepository.cpp
-        src/storage/FileShelfRepository.cpp
-        src/storage/ThumbnailCache.cpp
-        src/storage/ThumbnailCache.h
-        src/screenshots/ScreenshotEditorImage.h
-        src/screenshots/ScreenshotEditorImage.cpp
-        src/qrcode/QrCodeManager.h
-        src/qrcode/QrCodeManager.cpp
-        src/windows/WindowArrangementGeometry.h
-        src/windows/WindowArrangementManager.h
-        src/windows/WindowArrangementManager.cpp
+        ${SMALLDTL_APP_SOURCES}
     )
     target_link_libraries(ScreenshotHotkeyManagerTests PRIVATE
         Qt6::Core Qt6::Gui Qt6::Quick Qt6::QuickControls2 Qt6::Widgets Qt6::Concurrent Qt6::Sql Qt6::Test ZXing::ZXing
@@ -224,34 +240,8 @@ if(BUILD_TESTING)
         URI ScreenshotHotkeyManagerTest
         VERSION 1.0
         OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/test-qml/ScreenshotHotkeyManagerTest"
-        QML_FILES
-            qml/Main.qml
-            qml/components/CustomCursor.qml
-            qml/components/CommandPalettePopup.qml
-            qml/components/RetroFontScope.qml
-            qml/components/Sidebar.qml
-            qml/components/HotkeyRecorder.qml
-            qml/components/ValueComboBox.qml
-        qml/components/HistoryClearDialog.qml
-            qml/pages/DashboardPage.qml
-            qml/pages/ScreenshotsPage.qml
-            qml/components/ScreenshotEditor.qml
-            qml/components/InsetTextArea.qml
-            qml/pages/ProfilesPage.qml
-            qml/pages/HotkeysPage.qml
-            qml/pages/ActionsPage.qml
-            qml/pages/SettingsPage.qml
-            qml/pages/ClipboardHistoryPage.qml
-            qml/pages/FileShelfPage.qml
-            qml/pages/QrCodePage.qml
-            qml/pages/WindowArrangementsPage.qml
-        RESOURCES
-            qml/assets/SmallDTL.png
-            qml/assets/retro-header.svg
-            qml/assets/retro-sidebar.svg
-            qml/assets/retro-crt.svg
-            qml/assets/fonts/CascadiaCode.ttf
-            qml/assets/fonts/LICENSE-CASCADIA-CODE.txt
+        QML_FILES ${SMALLDTL_QML_FILES}
+        RESOURCES ${SMALLDTL_QML_RESOURCES}
     )
     target_compile_definitions(ScreenshotHotkeyManagerTests PRIVATE
         SMALLDTL_TESTING

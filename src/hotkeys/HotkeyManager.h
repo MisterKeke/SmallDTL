@@ -95,6 +95,7 @@ private:
     };
 
     void refreshRegistrations();
+    QVector<Binding> desiredBindings(QHash<QString, Status> *statuses) const;
     void unregisterAll();
     bool registerBinding(const Binding &binding, int nativeId);
     static bool toWindowsKey(int qtKey, int qtModifiers, quint32 *virtualKey);

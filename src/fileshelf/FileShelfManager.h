@@ -160,6 +160,7 @@ private:
     int viewRowForId(const QString &id) const;
     void rebuildView();
     void refreshCollections();
+    void updateMovedReferences(TransferSummary &result);
     void setMessage(const QString &message, bool isError = false);
     void setBusy(bool busy);
     ApplicationDatabase *m_database = nullptr;

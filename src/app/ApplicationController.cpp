@@ -1,4 +1,7 @@
 #include "ApplicationController.h"
+#include "CommandPaletteDispatcher.h"
+#include "TrayMenuBuilder.h"
+#include "../hotkeys/BuiltinShortcuts.h"
 
 #include "../hotkeys/HotkeyUtils.h"
 #include "../storage/ThumbnailCache.h"
@@ -20,6 +23,7 @@
 #include <QUrl>
 #include <QQuickWindow>
 #include <QScopedValueRollback>
+#include <utility>
 
 namespace {
 // Keep cursor styling separate from pointer delivery so controls receive hover exits.
@@ -354,6 +358,11 @@ void ApplicationController::setClipboardHistoryPopupVisible(bool visible)
 
 bool ApplicationController::setClipboardHistoryShortcut(int key, int modifiers)
 {
+    return setBuiltinShortcut(BuiltinShortcuts::Id::ClipboardHistory, key, modifiers);
+}
+
+bool ApplicationController::setBuiltinShortcut(BuiltinShortcuts::Id id, int key, int modifiers)
+{
     if (key != 0 && isReservedPasteShortcut(key, modifiers)) {
         setStatus(QStringLiteral("Ctrl+V is reserved for screenshot paste while the Screenshots page is open."), true);
         return false;
@@ -362,41 +371,33 @@ bool ApplicationController::setClipboardHistoryShortcut(int key, int modifiers)
         setStatus(QStringLiteral("Choose a supported shortcut with at least one modifier."), true);
         return false;
     }
-    if (key != 0 && key == m_settings.fileShelfShortcutKey() && modifiers == m_settings.fileShelfShortcutModifiers()) {
-        setStatus(QStringLiteral("That shortcut is already assigned to the file shelf."), true);
-        return false;
-    }
-    if (key != 0 && key == m_settings.fileShelfQuickAddShortcutKey() &&
-        modifiers == m_settings.fileShelfQuickAddShortcutModifiers()) {
-        setStatus(QStringLiteral("That shortcut is already assigned to File Shelf quick-add."), true);
-        return false;
-    }
-    if (key != 0 && key == m_settings.commandPaletteShortcutKey() &&
-        modifiers == m_settings.commandPaletteShortcutModifiers()) {
-        setStatus(QStringLiteral("That shortcut is already assigned to the command palette."), true);
-        return false;
-    }
+
     if (key != 0) {
-        auto conflicts = [key, modifiers](const QVector<HotkeyAssignment> &assignments) {
-            for (const HotkeyAssignment &assignment : assignments)
-                if (assignment.enabled && assignment.key == key && assignment.modifiers == modifiers)
-                    return true;
-            return false;
+        using BuiltinShortcuts::Id;
+        struct NamedConflict { Id peer; const char *message; };
+        static constexpr NamedConflict namedConflicts[] = {
+            {Id::FileShelf, "That shortcut is already assigned to the file shelf."},
+            {Id::FileShelfQuickAdd, "That shortcut is already assigned to File Shelf quick-add."},
+            {Id::CommandPalette, "That shortcut is already assigned to the command palette."}
         };
-        bool conflict = conflicts(m_profiles.globalProfile().hotkeys);
-        for (const Profile &profile : m_profiles.profiles()) {
-            conflict = conflict || (profile.activationKey == key && profile.activationModifiers == modifiers) || conflicts(profile.hotkeys);
+        // These two editors have more specific messages for some built-in conflicts.
+        if (id == Id::ClipboardHistory || id == Id::FileShelf) {
+            for (const NamedConflict &conflict : namedConflicts) {
+                if (conflict.peer == id || !BuiltinShortcuts::definition(conflict.peer).matches(m_settings, key, modifiers))
+                    continue;
+                setStatus(QString::fromLatin1(conflict.message), true);
+                return false;
+            }
         }
-        conflict = conflict || (m_profiles.globalProfile().activationKey == key &&
-                                m_profiles.globalProfile().activationModifiers == modifiers);
-        if (conflict) {
+        if (hasBindingConflict(key, modifiers, BuiltinShortcuts::registrationId(id)) ||
+            HotkeyUtils::assignmentConflict(m_profiles.globalProfile().hotkeys, key, modifiers) ||
+            HotkeyUtils::anyProfileAssignmentConflict(m_profiles.profiles(), key, modifiers)) {
             setStatus(QStringLiteral("That shortcut is already assigned. Choose a different combination."), true);
             return false;
         }
     }
-    if (!m_settings.setClipboardHistoryShortcut(key, modifiers))
-        return false;
-    return true;
+    const auto &binding = BuiltinShortcuts::definition(id);
+    return (m_settings.*binding.writeBinding)(key, modifiers);
 }
 
 void ApplicationController::toggleFileShelfPopup()
@@ -452,177 +453,37 @@ void ApplicationController::setCommandPalettePopupVisible(bool visible)
 
 bool ApplicationController::setCommandPaletteShortcut(int key, int modifiers)
 {
-    if (key != 0 && isReservedPasteShortcut(key, modifiers)) {
-        setStatus(QStringLiteral("Ctrl+V is reserved for screenshot paste while the Screenshots page is open."), true);
-        return false;
-    }
-    if (key != 0 && !HotkeyManager::isSupportedKey(key, modifiers)) {
-        setStatus(QStringLiteral("Choose a supported shortcut with at least one modifier."), true);
-        return false;
-    }
-    if (key != 0 && (hasBindingConflict(key, modifiers, QStringLiteral("command-palette")) ||
-                     HotkeyUtils::anyProfileAssignmentConflict(m_profiles.profiles(), key, modifiers) ||
-                     HotkeyUtils::assignmentConflict(m_profiles.globalProfile().hotkeys, key, modifiers))) {
-        setStatus(QStringLiteral("That shortcut is already assigned. Choose a different combination."), true);
-        return false;
-    }
-    return m_settings.setCommandPaletteShortcut(key, modifiers);
+    return setBuiltinShortcut(BuiltinShortcuts::Id::CommandPalette, key, modifiers);
 }
 
 bool ApplicationController::executeCommandPaletteResult(const QString &type, const QString &id)
 {
-    auto fail = [this](const QString &message) {
-        const QString detail = message.isEmpty() ? QStringLiteral("This command is no longer available.") : message;
-        setStatus(detail, true, true);
-        m_commandPalette.setMessage(detail, true);
-        return false;
+    CommandPaletteDispatcher::Hooks hooks;
+    hooks.setStatus = [this](const QString &message, bool isError, bool notifyTray) {
+        setStatus(message, isError, notifyTray);
     };
-    if (type == QStringLiteral("profile")) {
-        const Profile *profile = m_profiles.profileById(id);
-        if (!profile)
-            return fail(QStringLiteral("That profile is no longer available."));
-        if (profile->id == m_profiles.activeProfileId())
-            return fail(QStringLiteral("That profile is already active."));
-        if (!m_profiles.setActiveProfile(id))
-            return fail(QStringLiteral("Could not activate that profile."));
-        m_commandPalette.remember(type, id);
-        setStatus(QStringLiteral("Activated profile: %1").arg(m_profiles.activeProfileName()));
-        return true;
-    }
-    if (type == QStringLiteral("sequence")) {
-        const ActionSequence *sequence = m_actions.sequenceById(id);
-        if (!sequence)
-            return fail(QStringLiteral("That action sequence is no longer available."));
-        const QString owner = m_actions.sequenceOwner(id);
-        if (owner != QStringLiteral("global") && owner != m_profiles.activeProfileId())
-            return fail(QStringLiteral("That sequence belongs to an inactive profile."));
-        QString validationError;
-        if (!sequence->enabled || m_actions.validateSequence(id, &validationError).isEmpty())
-            return fail(validationError.isEmpty() ? QStringLiteral("That action sequence is disabled.") : validationError);
-        m_commandPaletteSequencePending = true;
-        setCommandPaletteExecutionPending(true);
-        if (!m_actionRunner.start(id)) {
-            if (m_commandPaletteSequencePending) {
-                m_commandPaletteSequencePending = false;
-                if (!m_commandPaletteLayoutRequestId)
-                    setCommandPaletteExecutionPending(false);
-            }
-            return fail(m_actionRunner.status());
-        }
-        m_commandPalette.remember(type, id);
-        return true;
-    }
-    if (type == QStringLiteral("layout")) {
-        const QVariantMap info = m_windowArrangements.layoutInfo(id);
-        if (info.isEmpty())
-            return fail(QStringLiteral("That window layout is no longer available."));
-        const QString owner = info.value(QStringLiteral("profileId")).toString();
-        if (owner != QStringLiteral("global") && owner != m_profiles.activeProfileId())
-            return fail(QStringLiteral("That layout belongs to an inactive profile."));
-        const quint64 requestId = m_windowArrangements.requestApplyLayout(id);
-        if (requestId == 0)
-            return fail(m_windowArrangements.status());
-        m_commandPaletteLayoutRequestId = requestId;
-        setCommandPaletteExecutionPending(true);
-        m_commandPalette.remember(type, id);
-        setStatus(QStringLiteral("Applying window layout: %1").arg(info.value(QStringLiteral("name")).toString()));
-        return true;
-    }
-    if (type == QStringLiteral("screenshot")) {
-        const ScreenshotRecord record = m_screenshots.database()->screenshotById(id);
-        const QFileInfo file(record.path);
-        if (record.id.isEmpty() || !file.exists() || !file.isFile())
-            return fail(QStringLiteral("That screenshot file is missing or no longer available."));
+    hooks.setExecutionPending = [this](bool pending) { setCommandPaletteExecutionPending(pending); };
+    hooks.setSequencePending = [this](bool pending) { m_commandPaletteSequencePending = pending; };
+    hooks.sequencePending = [this] { return m_commandPaletteSequencePending; };
+    hooks.layoutRequestPending = [this] { return m_commandPaletteLayoutRequestId != 0; };
+    hooks.setLayoutRequestId = [this](quint64 requestId) { m_commandPaletteLayoutRequestId = requestId; };
+    hooks.openScreenshot = [this](const QString &path, const QString &screenshotId, int width, int height) {
         setCurrentPage(QStringLiteral("Screenshots"));
         showWindow();
-        emit commandPaletteScreenshotRequested(file.absoluteFilePath(), QUrl::fromLocalFile(file.absoluteFilePath()), record.id,
-                                               record.width, record.height);
-        m_commandPalette.remember(type, id);
-        return true;
-    }
-    if (type == QStringLiteral("shelf")) {
-        const FileShelfRecord *record = nullptr;
-        const QVector<FileShelfRecord> entries = m_screenshots.database()->fileShelfEntries();
-        for (const FileShelfRecord &entry : entries)
-            if (entry.id == id) { record = &entry; break; }
-        if (!record)
-            return fail(QStringLiteral("That File Shelf reference is no longer available."));
-        const QFileInfo path(record->path);
-        if (!path.exists() || (record->itemType == QStringLiteral("folder") ? !path.isDir() : !path.isFile()))
-            return fail(QStringLiteral("That File Shelf reference is missing."));
-        if (!m_fileShelf.openEntry(id))
-            return fail(m_fileShelf.message());
-        m_commandPalette.remember(type, id);
-        return true;
-    }
-    return fail(QStringLiteral("That command type is not supported."));
+        emit commandPaletteScreenshotRequested(path, QUrl::fromLocalFile(path), screenshotId, width, height);
+    };
+    CommandPaletteDispatcher dispatcher(&m_profiles, &m_actions, &m_windowArrangements, &m_screenshots,
+                                        &m_fileShelf, &m_actionRunner, &m_commandPalette, std::move(hooks));
+    return dispatcher.execute(type, id);
 }
-
 bool ApplicationController::setFileShelfShortcut(int key, int modifiers)
 {
-    if (key != 0 && isReservedPasteShortcut(key, modifiers)) {
-        setStatus(QStringLiteral("Ctrl+V is reserved for screenshot paste while the Screenshots page is open."), true);
-        return false;
-    }
-    if (key != 0 && !HotkeyManager::isSupportedKey(key, modifiers)) {
-        setStatus(QStringLiteral("Choose a supported shortcut with at least one modifier."), true);
-        return false;
-    }
-    if (key != 0 && key == m_settings.fileShelfQuickAddShortcutKey() &&
-        modifiers == m_settings.fileShelfQuickAddShortcutModifiers()) {
-        setStatus(QStringLiteral("That shortcut is already assigned to File Shelf quick-add."), true);
-        return false;
-    }
-    if (key != 0 && key == m_settings.commandPaletteShortcutKey() &&
-        modifiers == m_settings.commandPaletteShortcutModifiers()) {
-        setStatus(QStringLiteral("That shortcut is already assigned to the command palette."), true);
-        return false;
-    }
-    if (key != 0) {
-        auto conflicts = [key, modifiers](const QVector<HotkeyAssignment> &assignments) {
-            for (const HotkeyAssignment &assignment : assignments)
-                if (assignment.enabled && assignment.key == key && assignment.modifiers == modifiers)
-                    return true;
-            return false;
-        };
-        bool conflict = (m_settings.clipboardHistoryShortcutKey() == key &&
-                         m_settings.clipboardHistoryShortcutModifiers() == modifiers) ||
-                        conflicts(m_profiles.globalProfile().hotkeys);
-        for (const Profile &profile : m_profiles.profiles())
-            conflict = conflict || (profile.activationKey == key && profile.activationModifiers == modifiers) ||
-                       conflicts(profile.hotkeys);
-        if (conflict || (m_profiles.globalProfile().activationKey == key &&
-                         m_profiles.globalProfile().activationModifiers == modifiers)) {
-            setStatus(QStringLiteral("That shortcut is already assigned. Choose a different combination."), true);
-            return false;
-        }
-    }
-    if (!m_settings.setFileShelfShortcut(key, modifiers))
-        return false;
-    return true;
+    return setBuiltinShortcut(BuiltinShortcuts::Id::FileShelf, key, modifiers);
 }
 
 bool ApplicationController::setFileShelfQuickAddShortcut(int key, int modifiers)
 {
-    if (key != 0 && isReservedPasteShortcut(key, modifiers)) {
-        setStatus(QStringLiteral("Ctrl+V is reserved for screenshot paste while the Screenshots page is open."), true);
-        return false;
-    }
-    if (key != 0 && !HotkeyManager::isSupportedKey(key, modifiers)) {
-        setStatus(QStringLiteral("Choose a supported shortcut with at least one modifier."), true);
-        return false;
-    }
-    if (key != 0 && ((m_settings.fileShelfShortcutKey() == key && m_settings.fileShelfShortcutModifiers() == modifiers) ||
-                     (m_settings.clipboardHistoryShortcutKey() == key && m_settings.clipboardHistoryShortcutModifiers() == modifiers) ||
-                     (m_settings.commandPaletteShortcutKey() == key && m_settings.commandPaletteShortcutModifiers() == modifiers) ||
-                     HotkeyUtils::profileActivationConflict(m_profiles.profiles(), key, modifiers) ||
-                     HotkeyUtils::profileActivationConflict({m_profiles.globalProfile()}, key, modifiers) ||
-                     HotkeyUtils::anyProfileAssignmentConflict(m_profiles.profiles(), key, modifiers) ||
-                     HotkeyUtils::assignmentConflict(m_profiles.globalProfile().hotkeys, key, modifiers))) {
-        setStatus(QStringLiteral("That shortcut is already assigned. Choose a different combination."), true);
-        return false;
-    }
-    return m_settings.setFileShelfQuickAddShortcut(key, modifiers);
+    return setBuiltinShortcut(BuiltinShortcuts::Id::FileShelfQuickAdd, key, modifiers);
 }
 
 void ApplicationController::chooseScreenshotDestination()
@@ -880,47 +741,22 @@ void ApplicationController::cancelActionSequence()
 
 void ApplicationController::rebuildTrayMenu()
 {
-    if (!m_trayMenu)
-        return;
-    m_trayMenu->clear();
-    QAction *openAction = m_trayMenu->addAction(QStringLiteral("Open Application"));
-    connect(openAction, &QAction::triggered, this, &ApplicationController::showWindow);
-    QAction *saveAction = m_trayMenu->addAction(QStringLiteral("Save Clipboard Screenshot"));
-    connect(saveAction, &QAction::triggered, this, &ApplicationController::saveClipboardScreenshot);
-    QAction *historyAction = m_trayMenu->addAction(QStringLiteral("Open Clipboard History"));
-    connect(historyAction, &QAction::triggered, this, [this] { showPage(QStringLiteral("Clipboard History")); });
-    QAction *historyPauseAction = m_trayMenu->addAction(
-        m_clipboardHistory.paused() ? QStringLiteral("Resume Clipboard History") : QStringLiteral("Pause Clipboard History"));
-    connect(historyPauseAction, &QAction::triggered, this, [this] {
-        m_clipboardHistory.setPaused(!m_clipboardHistory.paused());
-    });
-    QAction *shelfAction = m_trayMenu->addAction(QStringLiteral("Open File Shelf"));
-    connect(shelfAction, &QAction::triggered, this, [this] { showPage(QStringLiteral("File Shelf")); });
-    const bool autoEnabled = m_screenshots.automaticClipboardSavingEnabled();
-    const bool paused = m_screenshots.automaticClipboardSavingPaused();
-    QAction *autoSaveAction = m_trayMenu->addAction(
-        !autoEnabled ? QStringLiteral("Automatic Clipboard Saving Off") :
-        paused ? QStringLiteral("Resume Automatic Clipboard Saving") :
-                 QStringLiteral("Pause Automatic Clipboard Saving"));
-    autoSaveAction->setEnabled(autoEnabled);
-    connect(autoSaveAction, &QAction::triggered, this, [this] {
+    TrayMenuBuilder::Callbacks callbacks;
+    callbacks.openApplication = [this] { showWindow(); };
+    callbacks.saveClipboardScreenshot = [this] { saveClipboardScreenshot(); };
+    callbacks.openClipboardHistory = [this] { showPage(QStringLiteral("Clipboard History")); };
+    callbacks.toggleClipboardHistory = [this] { m_clipboardHistory.setPaused(!m_clipboardHistory.paused()); };
+    callbacks.openFileShelf = [this] { showPage(QStringLiteral("File Shelf")); };
+    callbacks.toggleAutomaticClipboardSaving = [this] {
         m_screenshots.setAutomaticClipboardSavingPaused(!m_screenshots.automaticClipboardSavingPaused());
-    });
-    m_trayMenu->addSeparator();
-    QAction *activeAction = m_trayMenu->addAction(QStringLiteral("Active Profile: %1").arg(m_profiles.activeProfileName()));
-    activeAction->setEnabled(false);
-    QMenu *switchMenu = m_trayMenu->addMenu(QStringLiteral("Switch Profile"));
-    for (const Profile &profile : m_profiles.profiles()) {
-        QAction *action = switchMenu->addAction(profile.name);
-        action->setCheckable(true);
-        action->setChecked(profile.id == m_profiles.activeProfileId());
-        connect(action, &QAction::triggered, this, [this, id = profile.id] { m_profiles.setActiveProfile(id); });
-    }
-    m_trayMenu->addSeparator();
-    QAction *settingsAction = m_trayMenu->addAction(QStringLiteral("Settings"));
-    connect(settingsAction, &QAction::triggered, this, [this] { showPage(QStringLiteral("Settings")); });
-    QAction *exitAction = m_trayMenu->addAction(QStringLiteral("Exit"));
-    connect(exitAction, &QAction::triggered, this, &ApplicationController::exitApplication);
+    };
+    callbacks.activateProfile = [this](const QString &id) { m_profiles.setActiveProfile(id); };
+    callbacks.openSettings = [this] { showPage(QStringLiteral("Settings")); };
+    callbacks.exitApplication = [this] { exitApplication(); };
+    TrayMenuBuilder::rebuild(m_trayMenu, this, m_profiles.activeProfileName(), m_profiles.activeProfileId(),
+                             m_profiles.profiles(), m_clipboardHistory.paused(),
+                             m_screenshots.automaticClipboardSavingEnabled(),
+                             m_screenshots.automaticClipboardSavingPaused(), callbacks);
 }
 
 void ApplicationController::onScreenshotMessage(const QString &message, bool isError)
@@ -960,18 +796,10 @@ void ApplicationController::setCommandPaletteExecutionPending(bool pending)
 
 bool ApplicationController::hasBindingConflict(int key, int modifiers, const QString &exceptId) const
 {
-    if (exceptId != QStringLiteral("clipboard-history") && m_settings.clipboardHistoryShortcutKey() == key &&
-        m_settings.clipboardHistoryShortcutModifiers() == modifiers)
-        return true;
-    if (exceptId != QStringLiteral("file-shelf") && m_settings.fileShelfShortcutKey() == key &&
-        m_settings.fileShelfShortcutModifiers() == modifiers)
-        return true;
-    if (exceptId != QStringLiteral("file-shelf-quick-add") && m_settings.fileShelfQuickAddShortcutKey() == key &&
-        m_settings.fileShelfQuickAddShortcutModifiers() == modifiers)
-        return true;
-    if (exceptId != QStringLiteral("command-palette") && m_settings.commandPaletteShortcutKey() == key &&
-        m_settings.commandPaletteShortcutModifiers() == modifiers)
-        return true;
+    for (const auto &binding : BuiltinShortcuts::definitions) {
+        if (exceptId != QLatin1StringView(binding.registrationId) && binding.matches(m_settings, key, modifiers))
+            return true;
+    }
     QString exceptProfileId;
     if (exceptId.startsWith(QStringLiteral("activation:")))
         exceptProfileId = exceptId.mid(QStringLiteral("activation:").size());

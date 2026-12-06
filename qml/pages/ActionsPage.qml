@@ -68,17 +68,23 @@ Item {
             selectedStepModel.remove(steps.length, selectedStepModel.count - steps.length)
     }
 
+    readonly property var stepTypes: [
+        { type: "launchApplication", label: "Launch application" },
+        { type: "openFolder", label: "Open folder" },
+        { type: "openFile", label: "Open file" },
+        { type: "openUrl", label: "Open URL" },
+        { type: "saveScreenshot", label: "Save clipboard screenshot" },
+        { type: "generateQr", label: "Generate QR and copy image" },
+        { type: "decodeQrImage", label: "Decode QR image" },
+        { type: "switchProfile", label: "Switch profile" },
+        { type: "wait", label: "Wait" },
+        { type: "applyWindowLayout", label: "Apply window layout" }
+    ]
+
     function stepTitle(type) {
-        if (type === "launchApplication") return "Launch application"
-        if (type === "openFolder") return "Open folder"
-        if (type === "openFile") return "Open file"
-        if (type === "openUrl") return "Open URL"
-        if (type === "saveScreenshot") return "Save clipboard screenshot"
-        if (type === "generateQr") return "Generate QR and copy image"
-        if (type === "decodeQrImage") return "Decode QR image"
-        if (type === "switchProfile") return "Switch profile"
-        if (type === "applyWindowLayout") return "Apply window layout"
-        if (type === "wait") return "Wait"
+        for (let i = 0; i < stepTypes.length; ++i)
+            if (stepTypes[i].type === type)
+                return stepTypes[i].label
         return "Action"
     }
 
@@ -304,7 +310,7 @@ Item {
                             implicitContentWidthPolicy: ComboBox.WidestText
                             Layout.minimumWidth: implicitWidth
                             Layout.fillWidth: true
-                            model: ["Launch application", "Open folder", "Open file", "Open URL", "Save clipboard screenshot", "Generate QR and copy image", "Decode QR image", "Switch profile", "Wait", "Apply window layout"]
+                            model: root.stepTypes.map(function(step) { return step.label })
                         }
                         Button {
                             objectName: "addStepButton"
@@ -313,8 +319,7 @@ Item {
                             onClicked: {
                                 if (!root.hasSelectedSequence())
                                     return
-                                const types = ["launchApplication", "openFolder", "openFile", "openUrl", "saveScreenshot", "generateQr", "decodeQrImage", "switchProfile", "wait", "applyWindowLayout"]
-                                const stepId = actions.addStep(root.selectedSequenceId, types[stepTypePicker.currentIndex])
+                                const stepId = actions.addStep(root.selectedSequenceId, root.stepTypes[stepTypePicker.currentIndex].type)
                                 if (stepId.length > 0)
                                     app.dismissMessage()
                             }
@@ -333,159 +338,18 @@ Item {
                             spacing: 8
                             Repeater {
                                 model: selectedStepModel
-                                delegate: Rectangle {
-                                    required property int index
-                                    objectName: "step-" + stepId
-                                    required property string stepId
-                                    required property string stepType
-                                    required property bool stepEnabled
-                                    required property string stepPath
-                                    required property string stepArguments
-                                    required property string stepUrl
-                                    required property string stepQrText
-                                    required property int stepQrPixelsPerModule
-                                    required property int stepQrMarginModules
-                                    required property string stepQrErrorCorrection
-                                    required property string stepTargetProfileId
-                                    required property string stepLayoutId
-                                    required property int stepDelayMs
-                                    Layout.fillWidth: true
-                                    implicitHeight: stepContent.implicitHeight + 20
-                                    radius: settings.retroArcade ? settings.palette["panelRadius"] : 10
-                                    color: settings.palette["#202127"]
-                                    border.color: stepEnabled ? settings.palette["#34353e"] : settings.palette["#282930"]
-
-                                    ColumnLayout {
-                                        id: stepContent
-                                        anchors.left: parent.left
-                                        anchors.right: parent.right
-                                        anchors.top: parent.top
-                                        anchors.margins: 10
-                                        spacing: 7
-                                        RowLayout {
-                                            Layout.fillWidth: true
-                                            Label { text: (index + 1) + ".  " + root.stepTitle(stepType); color: settings.palette["#efedf1"]; font.pixelSize: 10; font.weight: Font.DemiBold; Layout.fillWidth: true }
-                                            Switch { objectName: "stepEnabledSwitch"; checked: stepEnabled; onToggled: { actions.setStepEnabled(root.selectedSequenceId, stepId, checked); checked = Qt.binding(function() { return stepEnabled }) } }
-                                            ToolButton { objectName: "moveStepUpButton"; text: "↑"; enabled: index > 0; onClicked: actions.moveStep(root.selectedSequenceId, stepId, -1) }
-                                            ToolButton { objectName: "moveStepDownButton"; text: "↓"; enabled: index < selectedStepModel.count - 1; onClicked: actions.moveStep(root.selectedSequenceId, stepId, 1) }
-                                            ToolButton { objectName: "removeStepButton"; text: "×"; onClicked: actions.removeStep(root.selectedSequenceId, stepId) }
-                                        }
-                                        RowLayout {
-                                            Layout.fillWidth: true
-                                            visible: stepType === "launchApplication" || stepType === "openFolder" || stepType === "openFile" || stepType === "decodeQrImage"
-                                            Label { text: stepType === "launchApplication" ? "Executable" : stepType === "openFolder" ? "Folder" : stepType === "decodeQrImage" ? "Image" : "File"; color: settings.palette["#999aa4"]; font.pixelSize: 9; Layout.preferredWidth: 55 }
-                                            TextField {
-                                                id: pathEditor
-                                                objectName: "stepPathEditor"
-                                                Layout.fillWidth: true
-                                                text: stepPath
-                                                placeholderText: "Enter a full path"
-                                                onEditingFinished: { actions.updateStep(root.selectedSequenceId, stepId, { "path": text }); text = Qt.binding(function() { return stepPath }) }
-                                            }
-                                            Button {
-                                                text: "Browse"
-                                                onClicked: {
-                                                    const selected = app.chooseActionPath(stepType, stepPath)
-                                                    if (selected.length > 0) actions.updateStep(root.selectedSequenceId, stepId, { "path": selected })
-                                                }
-                                            }
-                                        }
-                                        RowLayout {
-                                            Layout.fillWidth: true
-                                            visible: stepType === "generateQr"
-                                            Label { text: "Text / URL"; color: settings.palette["#999aa4"]; font.pixelSize: 9; Layout.preferredWidth: 55 }
-                                            TextField {
-                                                Layout.fillWidth: true
-                                                text: stepQrText
-                                                objectName: "stepQrTextEditor"
-                                                placeholderText: "Text or URL to encode"
-                                                onEditingFinished: { actions.updateStep(root.selectedSequenceId, stepId, { "qrText": text }); text = Qt.binding(function() { return stepQrText }) }
-                                            }
-                                        }
-                                        RowLayout {
-                                            Layout.fillWidth: true
-                                            visible: stepType === "generateQr"
-                                            Label { text: "QR image"; color: settings.palette["#999aa4"]; font.pixelSize: 9; Layout.preferredWidth: 55 }
-                                            Label { text: "px/module"; color: settings.palette["#999aa4"]; font.pixelSize: 9 }
-                                            SpinBox {
-                                                from: 1; to: 20; value: stepQrPixelsPerModule
-                                                onValueModified: { actions.updateStep(root.selectedSequenceId, stepId, { "qrPixelsPerModule": value }); value = Qt.binding(function() { return stepQrPixelsPerModule }) }
-                                            }
-                                            Label { text: "Margin"; color: settings.palette["#999aa4"]; font.pixelSize: 9 }
-                                            SpinBox {
-                                                from: 0; to: 20; value: stepQrMarginModules
-                                                onValueModified: { actions.updateStep(root.selectedSequenceId, stepId, { "qrMarginModules": value }); value = Qt.binding(function() { return stepQrMarginModules }) }
-                                            }
-                                            ValueComboBox {
-                                                model: [{code: "L", label: "L"}, {code: "M", label: "M"}, {code: "Q", label: "Q"}, {code: "H", label: "H"}]
-                                                textRole: "label"
-                                                valueRole: "code"
-                                                selectedValue: stepQrErrorCorrection
-                                                Layout.preferredWidth: 66
-                                                onActivated: actions.updateStep(root.selectedSequenceId, stepId, { "qrErrorCorrection": currentValue })
-                                            }
-                                        }
-                                        RowLayout {
-                                            Layout.fillWidth: true
-                                            visible: stepType === "launchApplication"
-                                            Label { text: "Arguments"; color: settings.palette["#999aa4"]; font.pixelSize: 9; Layout.preferredWidth: 55 }
-                                            TextField {
-                                                Layout.fillWidth: true
-                                                text: stepArguments
-                                                objectName: "stepArgumentsEditor"
-                                                placeholderText: "Optional arguments, for example --new-window"
-                                                onEditingFinished: { actions.updateStep(root.selectedSequenceId, stepId, { "arguments": text }); text = Qt.binding(function() { return stepArguments }) }
-                                            }
-                                        }
-                                        RowLayout {
-                                            Layout.fillWidth: true
-                                            visible: stepType === "openUrl"
-                                            Label { text: "URL"; color: settings.palette["#999aa4"]; font.pixelSize: 9; Layout.preferredWidth: 55 }
-                                            TextField {
-                                                Layout.fillWidth: true
-                                                text: stepUrl
-                                                objectName: "stepUrlEditor"
-                                                placeholderText: "https://example.com"
-                                                onEditingFinished: { actions.updateStep(root.selectedSequenceId, stepId, { "url": text }); text = Qt.binding(function() { return stepUrl }) }
-                                            }
-                                        }
-                                        RowLayout {
-                                            Layout.fillWidth: true
-                                            visible: stepType === "applyWindowLayout"
-                                            Label { text: "Saved layout"; color: settings.palette["#999aa4"]; font.pixelSize: 9; Layout.preferredWidth: 65 }
-                                            ValueComboBox {
-                                                Layout.preferredWidth: 300
-                                                model: { root.layoutEpoch; return windowArrangements.layoutOptions() }
-                                                textRole: "name"; valueRole: "id"; selectedValue: stepLayoutId
-                                                onActivated: actions.updateStep(root.selectedSequenceId, stepId, { "layoutId": currentValue })
-                                            }
-                                            Label { text: "Only this explicit step applies the layout."; color: settings.palette["#898a95"]; font.pixelSize: 9 }
-                                        }
-                                        RowLayout {
-                                            Layout.fillWidth: true
-                                            visible: stepType === "switchProfile"
-                                            Label { text: "Profile"; color: settings.palette["#999aa4"]; font.pixelSize: 9; Layout.preferredWidth: 55 }
-                                            ValueComboBox {
-                                                Layout.preferredWidth: 260
-                                                model: { root.profileEpoch; return profiles.profileOptions() }
-                                                textRole: "name"
-                                                valueRole: "id"
-                                                selectedValue: stepTargetProfileId
-                                                onActivated: actions.updateStep(root.selectedSequenceId, stepId, { "targetProfileId": currentValue })
-                                            }
-                                        }
-                                        RowLayout {
-                                            Layout.fillWidth: true
-                                            visible: stepType === "wait"
-                                            Label { text: "Duration"; color: settings.palette["#999aa4"]; font.pixelSize: 9; Layout.preferredWidth: 55 }
-                                            SpinBox {
-                                                from: 0; to: 600000; stepSize: 250
-                                                value: stepDelayMs
-                                                onValueModified: { actions.updateStep(root.selectedSequenceId, stepId, { "delayMs": value }); value = Qt.binding(function() { return stepDelayMs }) }
-                                            }
-                                            Label { text: "milliseconds"; color: settings.palette["#999aa4"]; font.pixelSize: 9 }
-                                        }
-                                    }
+                                delegate: ActionStepEditor {
+                                    stepCount: selectedStepModel.count
+                                    stepLabel: root.stepTitle(stepType)
+                                    profileEpoch: root.profileEpoch
+                                    layoutEpoch: root.layoutEpoch
+                                    updateStep: function(stepId, changes) { return actions.updateStep(root.selectedSequenceId, stepId, changes) }
+                                    setStepEnabled: function(stepId, enabled) { return actions.setStepEnabled(root.selectedSequenceId, stepId, enabled) }
+                                    moveStep: function(stepId, direction) { return actions.moveStep(root.selectedSequenceId, stepId, direction) }
+                                    removeStep: function(stepId) { return actions.removeStep(root.selectedSequenceId, stepId) }
+                                    choosePath: function(stepType, currentPath) { return app.chooseActionPath(stepType, currentPath) }
+                                    getProfileOptions: function() { return profiles.profileOptions() }
+                                    getLayoutOptions: function() { return windowArrangements.layoutOptions() }
                                 }
                             }
                             Label {

@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import "../PageDefinitions.js" as PageDefinitions
 
 Rectangle {
     id: root
@@ -9,6 +10,11 @@ Rectangle {
     border.width: 1
     property string selectedPage: "Dashboard"
     signal pageSelected(string page)
+    readonly property string selectedPageId: {
+        const page = PageDefinitions.pageByName(selectedPage)
+        return page ? page.id : ""
+    }
+    readonly property var settingsPage: PageDefinitions.pageById("settings")
 
     ColumnLayout {
         anchors.fill: parent
@@ -47,18 +53,9 @@ Rectangle {
         }
 
         Repeater {
-            model: [
-                { name: "Dashboard", glyph: "◫" },
-                { name: "Screenshots", glyph: "▧" },
-                { name: "Clipboard History", glyph: "▤" },
-                { name: "File Shelf", glyph: "▣" },
-                { name: "QR Codes", glyph: "▦" },
-                { name: "Hotkeys", glyph: "⌘" },
-                { name: "Profiles", glyph: "◉" },
-                { name: "Actions", glyph: "ϟ" },
-                { name: "Window Arrangements", glyph: "▱" }
-            ]
+            model: PageDefinitions.pages.filter(function(page) { return page.navigationSection === "workspace" })
             delegate: Rectangle {
+                id: navItem
                 required property var modelData
                 objectName: "sidebarItem:" + modelData.name
                 activeFocusOnTab: true
@@ -71,7 +68,8 @@ Rectangle {
                 Layout.preferredHeight: 43
                 Layout.bottomMargin: 4
                 radius: settings.retroArcade ? settings.palette["panelRadius"] : 10
-                color: root.selectedPage === modelData.name ? settings.palette["selection"] : navHover.hovered ? settings.palette["#22232a"] : "transparent"
+                readonly property bool selected: root.selectedPageId === modelData.id
+                color: selected ? settings.palette["selection"] : navHover.hovered ? settings.palette["#22232a"] : "transparent"
                 RowLayout {
                     anchors.fill: parent
                     anchors.leftMargin: 12
@@ -79,20 +77,20 @@ Rectangle {
                     spacing: 12
                     Label {
                         text: modelData.glyph
-                        color: root.selectedPage === modelData.name ? settings.palette["accent"] : settings.palette["secondaryText"]
+                        color: navItem.selected ? settings.palette["accent"] : settings.palette["secondaryText"]
                         font.pixelSize: 17
                         Layout.preferredWidth: 20
                         horizontalAlignment: Text.AlignHCenter
                     }
                     Label {
                         text: modelData.name
-                        color: root.selectedPage === modelData.name ? settings.palette["#fff3f6"] : settings.palette["#b5b6c0"]
+                        color: navItem.selected ? settings.palette["#fff3f6"] : settings.palette["#b5b6c0"]
                         font.pixelSize: 13
-                        font.weight: root.selectedPage === modelData.name ? Font.Medium : Font.Normal
+                        font.weight: navItem.selected ? Font.Medium : Font.Normal
                         Layout.fillWidth: true
                     }
                     Rectangle {
-                        visible: root.selectedPage === modelData.name
+                        visible: navItem.selected
                         width: 5; height: 5; radius: 3; color: settings.palette["accent"]
                     }
                 }
@@ -127,28 +125,28 @@ Rectangle {
         Rectangle { Layout.fillWidth: true; height: 1; color: settings.palette["separator"]; Layout.bottomMargin: 15 }
 
         Rectangle {
-            objectName: "sidebarItem:Settings"
+            objectName: "sidebarItem:" + root.settingsPage.name
             Layout.fillWidth: true
             Layout.preferredHeight: 43
             activeFocusOnTab: true
             border.color: activeFocus ? settings.palette["focus"] : "transparent"
-            Keys.onReturnPressed: root.pageSelected("Settings")
-            Keys.onSpacePressed: root.pageSelected("Settings")
+            Keys.onReturnPressed: root.pageSelected(root.settingsPage.name)
+            Keys.onSpacePressed: root.pageSelected(root.settingsPage.name)
             Accessible.role: Accessible.Button
-            Accessible.name: "Settings"
+            Accessible.name: root.settingsPage.name
             radius: settings.retroArcade ? settings.palette["panelRadius"] : 10
-            color: selectedPage === "Settings" ? settings.palette["selection"] : settingsHover.hovered ? settings.palette["#22232a"] : "transparent"
+            color: root.selectedPageId === root.settingsPage.id ? settings.palette["selection"] : settingsHover.hovered ? settings.palette["#22232a"] : "transparent"
             RowLayout {
                 anchors.fill: parent; anchors.leftMargin: 12; spacing: 12
-                Label { text: "⚙"; color: settings.palette["#90919c"]; font.pixelSize: 16; Layout.preferredWidth: 20; horizontalAlignment: Text.AlignHCenter }
-                Label { text: "Settings"; color: settings.palette["#b5b6c0"]; font.pixelSize: 13 }
+                Label { text: root.settingsPage.glyph; color: settings.palette["#90919c"]; font.pixelSize: 16; Layout.preferredWidth: 20; horizontalAlignment: Text.AlignHCenter }
+                Label { text: root.settingsPage.name; color: settings.palette["#b5b6c0"]; font.pixelSize: 13 }
             }
             HoverHandler {
                 id: settingsHover
                 acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
                 cursorShape: Qt.PointingHandCursor
             }
-            MouseArea { anchors.fill: parent; onClicked: root.pageSelected("Settings") }
+            MouseArea { anchors.fill: parent; onClicked: root.pageSelected(root.settingsPage.name) }
         }
         Label {
             text: "LOCAL • OFFLINE"

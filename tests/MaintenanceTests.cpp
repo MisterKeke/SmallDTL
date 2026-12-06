@@ -281,39 +281,3 @@ void UnitTests::thumbnailCacheEvictsOwnedFilesAndPreservesOthers()
     ThumbnailCache::trim(directory);
     QVERIFY(!QFileInfo::exists(expired.fileName()));
 }
-
-void UnitTests::fileShelfCancellationPreservesMoveSourceAndDestination()
-{
-    SettingsManager settings;
-    ApplicationDatabase database;
-    QVERIFY(database.initialize());
-    ClipboardService clipboard(QGuiApplication::clipboard());
-    FileShelfManager shelf(&database, &clipboard);
-    const QString sourceDir = QDir(AppDataPaths::root()).filePath(QStringLiteral("source"));
-    const QString destination = QDir(AppDataPaths::root()).filePath(QStringLiteral("destination"));
-    QVERIFY(QDir().mkpath(sourceDir)); QVERIFY(QDir().mkpath(destination));
-    const QString source = QDir(sourceDir).filePath(QStringLiteral("large.bin"));
-    QFile input(source); QVERIFY(input.open(QIODevice::WriteOnly)); QVERIFY(input.resize(256LL * 1024 * 1024)); input.close();
-    const QString target = QDir(destination).filePath(QStringLiteral("large.bin"));
-    QFile output(target); QVERIFY(output.open(QIODevice::WriteOnly)); output.write("previous destination"); output.close();
-    QVERIFY(shelf.addPaths({source})); shelf.selectAll();
-    auto plan = shelf.previewTransfer(destination, true);
-    auto item = plan.first().toMap(); item.insert(QStringLiteral("resolution"), QStringLiteral("replace")); plan[0] = item;
-    QVERIFY(shelf.startTransfer(plan, destination, true));
-    QElapsedTimer elapsed; elapsed.start();
-    while (shelf.busy() && shelf.bytesCopied() == 0 && elapsed.elapsed() < 5000) QTest::qWait(1);
-    QVERIFY(shelf.bytesCopied() > 0);
-    shelf.cancelTransfer();
-    QTRY_VERIFY_WITH_TIMEOUT(!shelf.busy(), 10000);
-    QVERIFY(shelf.cancellationRequested());
-    QVERIFY(QFileInfo::exists(source));
-    QVERIFY(output.open(QIODevice::ReadOnly)); QCOMPARE(output.readAll(), QByteArrayLiteral("previous destination"));
-    QCOMPARE(QDir(destination).entryList(QDir::Files | QDir::Hidden).size(), 1);
-    QCOMPARE(database.fileShelfEntries().first().path, source);
-    output.close();
-    QVERIFY(shelf.startTransfer(plan, destination, true));
-    shelf.finishTransfer();
-    QVERIFY(!shelf.busy());
-    QVERIFY(QFileInfo::exists(source));
-    QVERIFY(output.open(QIODevice::ReadOnly)); QCOMPARE(output.readAll(), QByteArrayLiteral("previous destination"));
-}

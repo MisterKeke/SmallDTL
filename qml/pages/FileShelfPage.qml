@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import QtQuick.Dialogs
+import "../components"
 
 Item {
     id: root
@@ -376,60 +377,18 @@ Item {
         onAccepted: fileShelf.deleteCollection(root.editingCollectionId)
     }
 
-    Dialog {
+    FileShelfTransferConflictDialog {
         id: conflictDialog
-        title: root.transferMove ? "Resolve move conflicts" : "Resolve copy conflicts"
-        modal: true
-        anchors.centerIn: parent
-        width: Math.min(parent.width - 24, 650)
-        standardButtons: Dialog.Cancel | Dialog.Ok
-        onAccepted: fileShelf.startTransfer(root.transferPlan, root.transferDestination, root.transferMove)
-        contentItem: ColumnLayout {
-            spacing: 8
-            Label { Layout.fillWidth: true; text: "These destination names already exist. Choose what to do for each item."; wrapMode: Text.WordWrap }
-            Repeater {
-                model: root.transferPlan
-                delegate: RowLayout {
-                    required property var modelData
-                    required property int index
-                    visible: modelData.conflict
-                    Layout.fillWidth: true
-                    Label { Layout.fillWidth: true; text: modelData.name + "  →  " + root.transferDestination; elide: Text.ElideMiddle }
-                    ComboBox {
-                        id: resolutionPicker
-                        model: ["Skip", "Rename", "Replace"]
-                        currentIndex: modelData.resolution === "rename" ? 1 : modelData.resolution === "replace" ? 2 : 0
-                        onActivated: function(choiceIndex) {
-                            var updated = root.transferPlan.slice()
-                            var entry = Object.assign({}, updated[index])
-                            entry.resolution = ["skip", "rename", "replace"][choiceIndex]
-                            updated[index] = entry
-                            root.transferPlan = updated
-                        }
-                    }
-                }
-            }
-            Label { Layout.fillWidth: true; text: "Replacement is explicit and applies only to destination contents. Shelf references and source files stay independent."; color: settings.palette["#9697a3"]; font.pixelSize: 10; wrapMode: Text.WordWrap }
-        }
+        transferPlan: root.transferPlan
+        transferDestination: root.transferDestination
+        transferMove: root.transferMove
+        onPlanChanged: function(plan) { root.transferPlan = plan }
+        onTransferRequested: function(plan, destination, move) { fileShelf.startTransfer(plan, destination, move) }
     }
 
-    Dialog {
+    FileShelfOperationResultDialog {
         id: operationResultDialog
-        title: "File operation details"
-        modal: true
-        anchors.centerIn: parent
-        width: Math.max(360, Math.min(root.width - 32, 700))
-        height: Math.max(260, Math.min(root.height - 60, 440))
-        standardButtons: Dialog.Close
-        contentItem: TextArea {
-            width: operationResultDialog.width - 48
-            height: operationResultDialog.height - 110
-            text: root.operationDetails
-            readOnly: true
-            wrapMode: TextEdit.WrapAnywhere
-            selectByMouse: true
-            background: Rectangle { color: settings.palette["#191a20"]; border.color: settings.palette["#2d2e37"] }
-        }
+        operationDetails: root.operationDetails
     }
 
     Dialog {

@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import "../components"
 
 Item {
     component Preference: RowLayout {
@@ -66,55 +67,41 @@ Item {
                     Label { text: "Exclusions use the clipboard owner reported by Windows. Apps without an identifiable owner cannot be matched. These exclusions apply to history; automatic image saving has its own switch."; wrapMode: Text.WordWrap; Layout.fillWidth: true; font.pixelSize: 10 }
                     Label { text: "Clipboard history"; font.pixelSize: 14; font.weight: Font.DemiBold; Layout.topMargin: 5 }
                     Label { text: "History keeps text, image copies, and file references locally. Its shortcut opens a compact popup even when the main window is hidden."; color: settings.palette["#9697a3"]; font.pixelSize: 11; wrapMode: Text.WordWrap; Layout.fillWidth: true }
-                    RowLayout {
-                        Layout.fillWidth: true
-                        Label { text: "Command palette"; Layout.preferredWidth: 120 }
-                        HotkeyRecorder {
-                            objectName: "commandPaletteShortcutRecorder"
-                            key: settings.commandPaletteShortcutKey
-                            modifiers: settings.commandPaletteShortcutModifiers
-                            onRecorded: function(keyValue, modifierValue) { app.setCommandPaletteShortcut(keyValue, modifierValue) }
-                            onCleared: app.setCommandPaletteShortcut(0, 0)
-                        }
-                        Label { text: hotkeys.commandPaletteStatus; color: hotkeys.commandPaletteStatus === "Registered globally" ? settings.palette["#74d3aa"] : settings.palette["#e7b879"]; font.pixelSize: 10 }
+                    BuiltinShortcutRow {
+                        label: "Command palette"
+                        recorderObjectName: "commandPaletteShortcutRecorder"
+                        key: settings.commandPaletteShortcutKey
+                        modifiers: settings.commandPaletteShortcutModifiers
+                        registrationStatus: hotkeys.commandPaletteStatus
+                        onRecorded: function(keyValue, modifierValue) { app.setCommandPaletteShortcut(keyValue, modifierValue) }
+                        onCleared: app.setCommandPaletteShortcut(0, 0)
                     }
-                    RowLayout {
-                        Layout.fillWidth: true
-                        Label { text: "Popup shortcut"; Layout.preferredWidth: 120 }
-                        HotkeyRecorder {
-                            objectName: "clipboardHistoryShortcutRecorder"
-                            key: settings.clipboardHistoryShortcutKey
-                            modifiers: settings.clipboardHistoryShortcutModifiers
-                            onRecorded: function(keyValue, modifierValue) {
-                                app.setClipboardHistoryShortcut(keyValue, modifierValue)
-                            }
-                            onCleared: app.setClipboardHistoryShortcut(0, 0)
-                        }
-                        Label { text: hotkeys.clipboardHistoryStatus; color: hotkeys.clipboardHistoryStatus === "Registered globally" ? settings.palette["#74d3aa"] : settings.palette["#e7b879"]; font.pixelSize: 10 }
+                    BuiltinShortcutRow {
+                        label: "Popup shortcut"
+                        recorderObjectName: "clipboardHistoryShortcutRecorder"
+                        key: settings.clipboardHistoryShortcutKey
+                        modifiers: settings.clipboardHistoryShortcutModifiers
+                        registrationStatus: hotkeys.clipboardHistoryStatus
+                        onRecorded: function(keyValue, modifierValue) { app.setClipboardHistoryShortcut(keyValue, modifierValue) }
+                        onCleared: app.setClipboardHistoryShortcut(0, 0)
                     }
-                    RowLayout {
-                        Layout.fillWidth: true
-                        Label { text: "File shelf shortcut"; Layout.preferredWidth: 120 }
-                        HotkeyRecorder {
-                            objectName: "fileShelfShortcutRecorder"
-                            key: settings.fileShelfShortcutKey
-                            modifiers: settings.fileShelfShortcutModifiers
-                            onRecorded: function(keyValue, modifierValue) { app.setFileShelfShortcut(keyValue, modifierValue) }
-                            onCleared: app.setFileShelfShortcut(0, 0)
-                        }
-                        Label { text: hotkeys.fileShelfStatus; color: hotkeys.fileShelfStatus === "Registered globally" ? settings.palette["#74d3aa"] : settings.palette["#e7b879"]; font.pixelSize: 10 }
+                    BuiltinShortcutRow {
+                        label: "File shelf shortcut"
+                        recorderObjectName: "fileShelfShortcutRecorder"
+                        key: settings.fileShelfShortcutKey
+                        modifiers: settings.fileShelfShortcutModifiers
+                        registrationStatus: hotkeys.fileShelfStatus
+                        onRecorded: function(keyValue, modifierValue) { app.setFileShelfShortcut(keyValue, modifierValue) }
+                        onCleared: app.setFileShelfShortcut(0, 0)
                     }
-                    RowLayout {
-                        Layout.fillWidth: true
-                        Label { text: "Quick-add shortcut"; Layout.preferredWidth: 120 }
-                        HotkeyRecorder {
-                            objectName: "fileShelfQuickAddShortcutRecorder"
-                            key: settings.fileShelfQuickAddShortcutKey
-                            modifiers: settings.fileShelfQuickAddShortcutModifiers
-                            onRecorded: function(keyValue, modifierValue) { app.setFileShelfQuickAddShortcut(keyValue, modifierValue) }
-                            onCleared: app.setFileShelfQuickAddShortcut(0, 0)
-                        }
-                        Label { text: hotkeys.fileShelfQuickAddStatus; color: hotkeys.fileShelfQuickAddStatus === "Registered globally" ? settings.palette["#74d3aa"] : settings.palette["#e7b879"]; font.pixelSize: 10 }
+                    BuiltinShortcutRow {
+                        label: "Quick-add shortcut"
+                        recorderObjectName: "fileShelfQuickAddShortcutRecorder"
+                        key: settings.fileShelfQuickAddShortcutKey
+                        modifiers: settings.fileShelfQuickAddShortcutModifiers
+                        registrationStatus: hotkeys.fileShelfQuickAddStatus
+                        onRecorded: function(keyValue, modifierValue) { app.setFileShelfQuickAddShortcut(keyValue, modifierValue) }
+                        onCleared: app.setFileShelfQuickAddShortcut(0, 0)
                     }
                     RowLayout {
                         Layout.fillWidth: true

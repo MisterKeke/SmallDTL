@@ -36,6 +36,11 @@
 #include <windows.h>
 #endif
 
+namespace {
+constexpr qint64 MaximumSaveQueueBytes = 512LL * 1024 * 1024;
+constexpr qsizetype MaximumSaveQueueJobs = 2;
+}
+
 ScreenshotGalleryModel::ScreenshotGalleryModel(QObject *parent)
     : QAbstractListModel(parent), m_recent(this)
 {
@@ -270,8 +275,8 @@ QString ScreenshotManager::saveClipboardImage()
     }
 
     constexpr qint64 maximumBytes=256LL*1024*1024;
-    qint64 queuedBytes=m_fingerprintBytes;for(auto bytes:m_pendingBytes)queuedBytes+=bytes;
-    if(image.sizeInBytes()>maximumBytes || qint64(image.width())*image.height()>64*1024*1024 || queuedBytes+image.sizeInBytes()>512LL*1024*1024 || m_pendingPaths.size()+m_fingerprintJobs.size()>=2) {
+    if (image.sizeInBytes() > maximumBytes || qint64(image.width()) * image.height() > 64 * 1024 * 1024 ||
+        !hasSaveCapacity(image.sizeInBytes())) {
         m_lastSaveError=QStringLiteral("Image exceeds the 64 megapixel / 256 MiB limit, or two saves are already pending. Try again after saving finishes.");
         emit messageChanged(m_lastSaveError,true);return {};
     }
@@ -330,11 +335,8 @@ bool ScreenshotManager::saveHistoryImage(const QString &payloadPath, const QStri
         emit messageChanged(m_lastSaveError, true);
         return false;
     }
-    qint64 queuedBytes = m_fingerprintBytes;
-    for (const qint64 bytes : m_pendingBytes)
-        queuedBytes += bytes;
     const qint64 reservedBytes = qint64(dimensions.width()) * dimensions.height() * 4;
-    if (queuedBytes + reservedBytes > 512LL * 1024 * 1024 || m_pendingPaths.size() + m_fingerprintJobs.size() >= 2) {
+    if (!hasSaveCapacity(reservedBytes)) {
         m_lastSaveError = QStringLiteral("Two screenshot saves are already pending. Try again when a save finishes.");
         emit messageChanged(m_lastSaveError, true);
         return false;
@@ -343,17 +345,8 @@ bool ScreenshotManager::saveHistoryImage(const QString &payloadPath, const QStri
     SaveMetadata metadata;
     metadata.source = QStringLiteral("clipboard-history");
     metadata.tagId = tagId;
-    m_pendingPaths.insert(targetPath);
-    m_pendingBytes.insert(targetPath, reservedBytes);
-    m_saveMetadata.insert(targetPath, metadata);
-    auto *watcher = new QFutureWatcher<SaveResult>(this);
-    connect(watcher, &QFutureWatcher<SaveResult>::finished, this, [this, watcher, targetPath] {
-        const SaveResult result = watcher->result();
-        watcher->deleteLater();
-        completeSave(targetPath, result);
-    });
     const QString sourcePath = payload.absoluteFilePath();
-    const QFuture<SaveResult> future = QtConcurrent::run([sourcePath, targetPath] {
+    registerSaveJob(targetPath, reservedBytes, metadata, [sourcePath, targetPath] {
         QImageReader sourceReader(sourcePath);
         const QImage image = sourceReader.read();
         if (image.isNull())
@@ -362,8 +355,6 @@ bool ScreenshotManager::saveHistoryImage(const QString &payloadPath, const QStri
             return SaveResult{false, QStringLiteral("Image exceeds the 64 megapixel / 256 MiB limit.")};
         return writeImage(image, targetPath);
     });
-    m_jobs.insert(targetPath, future);
-    watcher->setFuture(future);
     return true;
 }
 
@@ -389,11 +380,7 @@ QString ScreenshotManager::saveGeneratedImage(const QImage &image, const QString
         if (!found)
             return fail(QStringLiteral("The selected screenshot tag is unavailable."));
     }
-    qint64 queuedBytes = m_fingerprintBytes;
-    for (const qint64 bytes : std::as_const(m_pendingBytes))
-        queuedBytes += bytes;
-    if (m_pendingPaths.size() + m_fingerprintJobs.size() >= 2 ||
-        queuedBytes + image.sizeInBytes() > 512LL * 1024 * 1024)
+    if (!hasSaveCapacity(image.sizeInBytes()))
         return fail(QStringLiteral("Two screenshot saves are already pending. Try again when a save finishes."));
     const QString directoryPath = resolvedDestination();
     if (!QFileInfo(directoryPath).isDir())
@@ -411,8 +398,26 @@ QString ScreenshotManager::saveGeneratedImage(const QImage &image, const QString
 
 void ScreenshotManager::queueImageWrite(const QImage &image, const QString &path, const SaveMetadata &metadata)
 {
+    registerSaveJob(path, image.sizeInBytes(), metadata, [image, path] { return writeImage(image, path); });
+}
+
+bool ScreenshotManager::hasSaveCapacity(qint64 additionalBytes, bool includeFingerprints) const
+{
+    const qsizetype jobs = m_pendingPaths.size() + (includeFingerprints ? m_fingerprintJobs.size() : 0);
+    if (jobs >= MaximumSaveQueueJobs)
+        return false;
+    qint64 queuedBytes = includeFingerprints ? m_fingerprintBytes : 0;
+    for (const qint64 bytes : m_pendingBytes)
+        queuedBytes += bytes;
+    return queuedBytes + additionalBytes <= MaximumSaveQueueBytes;
+}
+
+void ScreenshotManager::registerSaveJob(const QString &path, qint64 reservedBytes,
+                                        const SaveMetadata &metadata,
+                                        std::function<SaveResult()> worker)
+{
     m_pendingPaths.insert(path);
-    m_pendingBytes.insert(path, image.sizeInBytes());
+    m_pendingBytes.insert(path, reservedBytes);
     m_saveMetadata.insert(path, metadata);
     auto *watcher = new QFutureWatcher<SaveResult>(this);
     connect(watcher, &QFutureWatcher<SaveResult>::finished, this, [this, watcher, path] {
@@ -420,7 +425,7 @@ void ScreenshotManager::queueImageWrite(const QImage &image, const QString &path
         watcher->deleteLater();
         completeSave(path, result);
     });
-    const QFuture<SaveResult> future = QtConcurrent::run([image, path] { return writeImage(image, path); });
+    const QFuture<SaveResult> future = QtConcurrent::run([worker = std::move(worker)] { return worker(); });
     m_jobs.insert(path, future);
     watcher->setFuture(future);
 }
@@ -733,41 +738,26 @@ QString ScreenshotManager::saveEditedScreenshot(const QString &sourceScreenshotI
     const qint64 outputBytes = qint64(crop.width()) * crop.height() * 4;
     const qint64 sourceWorkingBytes = qint64(source.width) * source.height * 4;
     const qint64 processingBytes = sourceWorkingBytes + outputBytes;
-    qint64 queuedBytes = 0;
-    for (qint64 bytes : std::as_const(m_pendingBytes))
-        queuedBytes += bytes;
-    if (outputBytes > 256LL * 1024 * 1024 || processingBytes > 512LL * 1024 * 1024 ||
-        queuedBytes + m_fingerprintBytes + processingBytes > 512LL * 1024 * 1024 ||
-        m_pendingPaths.size() + m_fingerprintJobs.size() >= 2)
+    if (outputBytes > 256LL * 1024 * 1024 || processingBytes > MaximumSaveQueueBytes ||
+        !hasSaveCapacity(processingBytes))
         return fail(QStringLiteral("The edited image exceeds the 64 megapixel / 256 MiB limit, or two saves are already pending."));
 
     const QString directoryPath = resolvedDestination();
     if (!QDir(directoryPath).exists() || !QFileInfo(directoryPath).isDir())
         return fail(QStringLiteral("Screenshot destination is unavailable: %1").arg(directoryPath));
     const QString targetPath = nextFilePath(directoryPath);
-    m_pendingPaths.insert(targetPath);
-    m_pendingBytes.insert(targetPath, processingBytes);
     SaveMetadata metadata;
     metadata.sourceScreenshotId = sourceScreenshotId;
     metadata.inheritTags = inheritTags;
     metadata.source = QStringLiteral("edited-copy");
-    m_saveMetadata.insert(targetPath, metadata);
-
-    auto *watcher = new QFutureWatcher<SaveResult>(this);
-    connect(watcher, &QFutureWatcher<SaveResult>::finished, this, [this, watcher, targetPath] {
-        const SaveResult result = watcher->result();
-        watcher->deleteLater();
-        completeSave(targetPath, result);
-    });
-    const QFuture<SaveResult> future = QtConcurrent::run([sourcePath = source.path, targetPath, crop, strokes] {
+    registerSaveJob(targetPath, processingBytes, metadata,
+                    [sourcePath = source.path, targetPath, crop, strokes] {
         QImage output;
         QString error;
         if (!ScreenshotEditorImage::render(sourcePath, crop, strokes, &output, &error))
             return SaveResult{false, error};
         return writeImage(output, targetPath);
     });
-    m_jobs.insert(targetPath, future);
-    watcher->setFuture(future);
     return targetPath;
 }
 
@@ -785,11 +775,7 @@ void ScreenshotManager::acceptAutomaticClipboardImage(const QImage &image)
         return;
     }
 
-    qint64 queuedBytes = m_fingerprintBytes;
-    for (qint64 bytes : std::as_const(m_pendingBytes))
-        queuedBytes += bytes;
-    if (m_pendingPaths.size() + m_fingerprintJobs.size() >= 2 ||
-        queuedBytes + hashWorkingBytes > 512LL * 1024 * 1024) {
+    if (!hasSaveCapacity(hashWorkingBytes)) {
         emit messageChanged(QStringLiteral("Automatic clipboard save queue is full. The image was not saved; try copying it again after a save finishes."), true);
         return;
     }
@@ -852,10 +838,8 @@ void ScreenshotManager::processAutomaticFingerprint(quint64 eventId, const QByte
         m_inFlightAutomaticFingerprints.contains(fingerprint))
         return;
 
-    qint64 queuedBytes = 0;
-    for (qint64 bytes : std::as_const(m_pendingBytes))
-        queuedBytes += bytes;
-    if (m_pendingPaths.size() >= 2 || queuedBytes + event.image.sizeInBytes() > 512LL * 1024 * 1024) {
+    // A completed fingerprint only needs admission to the PNG write queue.
+    if (!hasSaveCapacity(event.image.sizeInBytes(), false)) {
         emit messageChanged(QStringLiteral("Automatic clipboard save queue is full. The image was not saved; try copying it again after a save finishes."), true);
         return;
     }

@@ -10,6 +10,7 @@
 #include "CommandPaletteManager.h"
 #include "../fileshelf/FileShelfManager.h"
 #include "../hotkeys/HotkeyManager.h"
+#include "../hotkeys/BuiltinShortcuts.h"
 #include "../profiles/ProfileManager.h"
 #include "../screenshots/ScreenshotManager.h"
 #include "../qrcode/QrCodeManager.h"
@@ -144,6 +145,7 @@ private:
     void showCommandPaletteExecutionError(const QString &message);
     void setCommandPaletteExecutionPending(bool pending);
     bool hasBindingConflict(int key, int modifiers, const QString &exceptId = {}) const;
+    bool setBuiltinShortcut(BuiltinShortcuts::Id id, int key, int modifiers);
     bool validAssignment(const QString &actionType, const QString &targetProfileId,
                          const QString &sequenceId, const QString &layoutId = QString()) const;
     void createTrayIcon();

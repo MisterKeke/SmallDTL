@@ -160,31 +160,28 @@ Item {
                                     onCleared: app.updateHotkey(assignmentId, 0, 0, actionType, targetProfileId, sequenceId, assignmentEnabled, layoutId)
                                 }
                                 Label { visible: actionType === "switchProfile"; text: "Switch target"; color: settings.palette["#999aa4"]; font.pixelSize: 10 }
-                                ValueComboBox {
+                                HotkeyActionTargetPicker {
+                                    objectName: "hotkeyProfileTargetPicker"
                                     visible: actionType === "switchProfile"
                                     Layout.preferredWidth: 220
-                                    model: { root.profileOptionsEpoch; return profiles.profileOptions() }
-                                    textRole: "name"
-                                    valueRole: "id"
+                                    options: { root.profileOptionsEpoch; return profiles.profileOptions() }
                                     selectedValue: targetProfileId
-                                    onActivated: app.updateHotkey(assignmentId, key, modifiers, actionType, currentValue, sequenceId, assignmentEnabled, layoutId)
+                                    onActivated: function(value) { app.updateHotkey(assignmentId, key, modifiers, actionType, value, sequenceId, assignmentEnabled, layoutId) }
                                 }
                                 Label { visible: actionType === "sequence"; text: "Sequence"; color: settings.palette["#999aa4"]; font.pixelSize: 10 }
-                                ValueComboBox {
+                                HotkeyActionTargetPicker {
                                     visible: actionType === "sequence"
                                     Layout.preferredWidth: 220
-                                    model: { root.sequenceOptionsEpoch; return actions.sequenceOptions() }
-                                    textRole: "name"
-                                    valueRole: "id"
+                                    options: { root.sequenceOptionsEpoch; return actions.sequenceOptions() }
                                     selectedValue: sequenceId
-                                    onActivated: app.updateHotkey(assignmentId, key, modifiers, actionType, targetProfileId, currentValue, assignmentEnabled, layoutId)
+                                    onActivated: function(value) { app.updateHotkey(assignmentId, key, modifiers, actionType, targetProfileId, value, assignmentEnabled, layoutId) }
                                 }
                                 Label { visible: actionType === "applyWindowLayout"; text: "Layout"; color: settings.palette["#999aa4"]; font.pixelSize: 10 }
-                                ValueComboBox {
+                                HotkeyActionTargetPicker {
                                     visible: actionType === "applyWindowLayout"; Layout.preferredWidth: 240
-                                    model: { root.layoutOptionsEpoch; return windowArrangements.layoutOptions() }
-                                    textRole: "name"; valueRole: "id"; selectedValue: layoutId
-                                    onActivated: app.updateHotkey(assignmentId,key,modifiers,actionType,targetProfileId,sequenceId,assignmentEnabled,currentValue)
+                                    options: { root.layoutOptionsEpoch; return windowArrangements.layoutOptions() }
+                                    selectedValue: layoutId
+                                    onActivated: function(value) { app.updateHotkey(assignmentId, key, modifiers, actionType, targetProfileId, sequenceId, assignmentEnabled, value) }
                                 }
                                 Item { Layout.fillWidth: true }
                             }
@@ -260,24 +257,23 @@ Item {
                         valueRole: "id"
                         Component.onCompleted: if (count > 0 && currentIndex < 0) currentIndex = 0
                     }
-                    ValueComboBox {
+                    HotkeyActionTargetPicker {
                         id: newLayout
                         visible: newActionType.currentIndex === 3
                         Layout.preferredWidth: 240
-                        model: { root.layoutOptionsEpoch; return windowArrangements.layoutOptions() }
-                        textRole: "name"; valueRole: "id"; selectedValue: root.newLayoutId
-                        onActivated: root.newLayoutId = currentValue
+                        options: { root.layoutOptionsEpoch; return windowArrangements.layoutOptions() }
+                        selectedValue: root.newLayoutId
+                        onActivated: function(value) { root.newLayoutId = value }
                         Component.onCompleted: { const opts = windowArrangements.layoutOptions(); if (root.newLayoutId === "" && opts.length > 0) root.newLayoutId = opts[0].id }
                     }
-                    ValueComboBox {
+                    HotkeyActionTargetPicker {
                         id: newSequence
+                        objectName: "newHotkeySequencePicker"
                         visible: newActionType.currentIndex === 2
                         Layout.preferredWidth: 210
-                        model: { root.sequenceOptionsEpoch; return actions.sequenceOptions() }
-                        textRole: "name"
-                        valueRole: "id"
+                        options: { root.sequenceOptionsEpoch; return actions.sequenceOptions() }
                         selectedValue: root.newSequenceId
-                        onActivated: root.newSequenceId = currentValue
+                        onActivated: function(value) { root.newSequenceId = value }
                     }
                     Item { Layout.fillWidth: true }
                 }

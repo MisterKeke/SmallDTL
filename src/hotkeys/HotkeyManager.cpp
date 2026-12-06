@@ -1,4 +1,5 @@
 #include "HotkeyManager.h"
+#include "BuiltinShortcuts.h"
 
 #include "HotkeyUtils.h"
 #include "../settings/SettingsManager.h"
@@ -105,26 +106,36 @@ QString HotkeyManager::activationStatus(const QString &profileId) const
 
 QString HotkeyManager::clipboardHistoryStatus() const
 {
-    return m_statusById.value(QStringLiteral("clipboard-history"),
+    return m_statusById.value(BuiltinShortcuts::registrationId(BuiltinShortcuts::Id::ClipboardHistory),
                               {false, QStringLiteral("Not assigned")}).text;
 }
 
 QString HotkeyManager::fileShelfStatus() const
 {
-    return m_statusById.value(QStringLiteral("file-shelf"),
+    return m_statusById.value(BuiltinShortcuts::registrationId(BuiltinShortcuts::Id::FileShelf),
                               {false, QStringLiteral("Not assigned")}).text;
 }
 
 QString HotkeyManager::fileShelfQuickAddStatus() const
 {
-    return m_statusById.value(QStringLiteral("file-shelf-quick-add"),
+    return m_statusById.value(BuiltinShortcuts::registrationId(BuiltinShortcuts::Id::FileShelfQuickAdd),
                               {false, QStringLiteral("Not assigned")}).text;
 }
 
 QString HotkeyManager::commandPaletteStatus() const
 {
-    return m_statusById.value(QStringLiteral("command-palette"),
+    return m_statusById.value(BuiltinShortcuts::registrationId(BuiltinShortcuts::Id::CommandPalette),
                               {false, QStringLiteral("Not assigned")}).text;
+}
+
+namespace {
+bool isApplicationWideAction(const QString &actionType)
+{
+    for (const BuiltinShortcuts::Definition &definition : BuiltinShortcuts::definitions)
+        if (actionType == QString::fromLatin1(definition.actionType))
+            return true;
+    return false;
+}
 }
 
 bool HotkeyManager::isRegistered(const QString &id) const
@@ -168,16 +179,16 @@ bool HotkeyManager::nativeEventFilter(const QByteArray &eventType, void *message
     if (it == m_bindingByNativeId.cend())
         return false;
     const Binding binding = it.value();
-    if (binding.actionType == QStringLiteral("clipboardHistory")) {
+    if (binding.actionType == BuiltinShortcuts::actionType(BuiltinShortcuts::Id::ClipboardHistory)) {
         emit hotkeyTriggered(binding.description);
         emit clipboardHistoryTriggered();
-    } else if (binding.actionType == QStringLiteral("fileShelf")) {
+    } else if (binding.actionType == BuiltinShortcuts::actionType(BuiltinShortcuts::Id::FileShelf)) {
         emit hotkeyTriggered(binding.description);
         emit fileShelfTriggered();
-    } else if (binding.actionType == QStringLiteral("fileShelfQuickAdd")) {
+    } else if (binding.actionType == BuiltinShortcuts::actionType(BuiltinShortcuts::Id::FileShelfQuickAdd)) {
         emit hotkeyTriggered(binding.description);
         emit fileShelfQuickAddTriggered();
-    } else if (binding.actionType == QStringLiteral("commandPalette")) {
+    } else if (binding.actionType == BuiltinShortcuts::actionType(BuiltinShortcuts::Id::CommandPalette)) {
         emit hotkeyTriggered(binding.description);
         emit commandPaletteTriggered();
     } else if (binding.isActivation) {
@@ -198,57 +209,41 @@ bool HotkeyManager::nativeEventFilter(const QByteArray &eventType, void *message
 #endif
 }
 
-void HotkeyManager::refreshRegistrations()
+QVector<HotkeyManager::Binding> HotkeyManager::desiredBindings(QHash<QString, Status> *statuses) const
 {
     QVector<Binding> desired;
     for(const auto &profile:m_profiles->profiles())if(profile.activationKey!=0)
         desired.append(Binding{QStringLiteral("activation:")+profile.id,profile.id,profile.name,profile.activationKey,profile.activationModifiers,true,{},{},{}});
     QVector<Profile> scopes{m_profiles->globalProfile()};
     if(m_profiles->activeProfile())scopes.append(*m_profiles->activeProfile());
-    QHash<QString,Status> statuses;
+
     for(const auto &profile:scopes)for(const auto &assignment:profile.hotkeys) {
         const QString id=QStringLiteral("binding:")+profile.id+QLatin1Char(':')+assignment.id;
-        if(!assignment.enabled || assignment.key==0){statuses.insert(id,{false,assignment.enabled?QStringLiteral("Not assigned"):QStringLiteral("Disabled")});continue;}
+        if(!assignment.enabled || assignment.key==0){statuses->insert(id,{false,assignment.enabled?QStringLiteral("Not assigned"):QStringLiteral("Disabled")});continue;}
         desired.append(Binding{id,profile.id,HotkeyUtils::formatShortcut(assignment.key,assignment.modifiers),assignment.key,assignment.modifiers,false,assignment.actionType,assignment.targetProfileId,assignment.sequenceId,assignment.layoutId});
     }
     if (m_settings) {
-        const int key = m_settings->clipboardHistoryShortcutKey();
-        const int modifiers = m_settings->clipboardHistoryShortcutModifiers();
-        const QString id = QStringLiteral("clipboard-history");
-        if (key == 0)
-            statuses.insert(id, {false, QStringLiteral("Not assigned")});
-        else
-            desired.append(Binding{id, QStringLiteral("global"),
-                                   QStringLiteral("Open clipboard history (%1)").arg(HotkeyUtils::formatShortcut(key, modifiers)),
-                                   key, modifiers, false, QStringLiteral("clipboardHistory"), {}, {}});
-        const int shelfKey = m_settings->fileShelfShortcutKey();
-        const int shelfModifiers = m_settings->fileShelfShortcutModifiers();
-        const QString shelfId = QStringLiteral("file-shelf");
-        if (shelfKey == 0)
-            statuses.insert(shelfId, {false, QStringLiteral("Not assigned")});
-        else
-            desired.append(Binding{shelfId, QStringLiteral("global"),
-                                   QStringLiteral("Open file shelf (%1)").arg(HotkeyUtils::formatShortcut(shelfKey, shelfModifiers)),
-                                   shelfKey, shelfModifiers, false, QStringLiteral("fileShelf"), {}, {}});
-        const int quickKey = m_settings->fileShelfQuickAddShortcutKey();
-        const int quickModifiers = m_settings->fileShelfQuickAddShortcutModifiers();
-        const QString quickId = QStringLiteral("file-shelf-quick-add");
-        if (quickKey == 0)
-            statuses.insert(quickId, {false, QStringLiteral("Not assigned")});
-        else
-            desired.append(Binding{quickId, QStringLiteral("global"),
-                                   QStringLiteral("Quick-add to file shelf (%1)").arg(HotkeyUtils::formatShortcut(quickKey, quickModifiers)),
-                                   quickKey, quickModifiers, false, QStringLiteral("fileShelfQuickAdd"), {}, {}});
-        const int paletteKey = m_settings->commandPaletteShortcutKey();
-        const int paletteModifiers = m_settings->commandPaletteShortcutModifiers();
-        const QString paletteId = QStringLiteral("command-palette");
-        if (paletteKey == 0)
-            statuses.insert(paletteId, {false, QStringLiteral("Not assigned")});
-        else
-            desired.append(Binding{paletteId, QStringLiteral("global"),
-                                   QStringLiteral("Open command palette (%1)").arg(HotkeyUtils::formatShortcut(paletteKey, paletteModifiers)),
-                                   paletteKey, paletteModifiers, false, QStringLiteral("commandPalette"), {}, {}});
+        for (const BuiltinShortcuts::Definition &definition : BuiltinShortcuts::definitions) {
+            const int key = (m_settings->*definition.readKey)();
+            const int modifiers = (m_settings->*definition.readModifiers)();
+            const QString id = QString::fromLatin1(definition.registrationId);
+            if (key == 0) {
+                statuses->insert(id, {false, QStringLiteral("Not assigned")});
+                continue;
+            }
+            const QString description = QString::fromLatin1(definition.descriptionTemplate)
+                                           .arg(HotkeyUtils::formatShortcut(key, modifiers));
+            desired.append(Binding{id, QStringLiteral("global"), description, key, modifiers, false,
+                                   QString::fromLatin1(definition.actionType), {}, {}, {}});
+        }
     }
+    return desired;
+}
+
+void HotkeyManager::refreshRegistrations()
+{
+    QHash<QString, Status> statuses;
+    const QVector<Binding> desired = desiredBindings(&statuses);
     const bool canRegister=m_hasWindow && !m_window.isNull() && !m_recording;
     // Retain unchanged native registrations, especially application-wide bindings.
     for(auto it=m_bindingByNativeId.begin();it!=m_bindingByNativeId.end();) {
@@ -264,10 +259,10 @@ void HotkeyManager::refreshRegistrations()
     for(const auto &binding:desired) {
         if(!canRegister){statuses.insert(binding.id,{false,m_recording?QStringLiteral("Paused while recording"):QStringLiteral("Waiting for application window")});continue;}
         int existing=0;for(auto it=m_bindingByNativeId.begin();it!=m_bindingByNativeId.end();++it)if(it->id==binding.id){existing=it.key();break;}
-        if(existing){statuses.insert(binding.id,{true,(binding.isActivation || binding.actionType==QStringLiteral("clipboardHistory") || binding.actionType==QStringLiteral("fileShelf") || binding.actionType==QStringLiteral("fileShelfQuickAdd") || binding.actionType==QStringLiteral("commandPalette"))?QStringLiteral("Registered globally"):QStringLiteral("Registered")});continue;}
+        if(existing){statuses.insert(binding.id,{true,(binding.isActivation || isApplicationWideAction(binding.actionType))?QStringLiteral("Registered globally"):QStringLiteral("Registered")});continue;}
         while(m_bindingByNativeId.contains(m_nextNativeId))m_nextNativeId=m_nextNativeId%0xbfff+1;
         const int nativeId=m_nextNativeId;m_nextNativeId=m_nextNativeId%0xbfff+1;
-        if(registerBinding(binding,nativeId)){m_bindingByNativeId.insert(nativeId,binding);statuses.insert(binding.id,{true,(binding.isActivation || binding.actionType==QStringLiteral("clipboardHistory") || binding.actionType==QStringLiteral("fileShelf") || binding.actionType==QStringLiteral("fileShelfQuickAdd") || binding.actionType==QStringLiteral("commandPalette"))?QStringLiteral("Registered globally"):QStringLiteral("Registered")});}
+        if(registerBinding(binding,nativeId)){m_bindingByNativeId.insert(nativeId,binding);statuses.insert(binding.id,{true,(binding.isActivation || isApplicationWideAction(binding.actionType))?QStringLiteral("Registered globally"):QStringLiteral("Registered")});}
         else {statuses.insert(binding.id,{false,QStringLiteral("Unavailable or conflicts with another hotkey")});if(m_statusById.value(binding.id).text!=statuses.value(binding.id).text)failures.append(binding.description);}
     }
     beginResetModel();
