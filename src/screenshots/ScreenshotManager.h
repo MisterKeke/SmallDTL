@@ -1,94 +1,22 @@
 #pragma once
 
-#include <QAbstractListModel>
-#include <QDateTime>
 #include <QImage>
 #include <QObject>
 #include <QPointF>
-#include <QSet>
 #include <QStringList>
-#include <QSize>
-#include <QVector>
-#include <QSortFilterProxyModel>
-#include <QFuture>
-#include <functional>
 #include <QVariantList>
 #include <QVariantMap>
 
 #include "../profiles/ProfileManager.h"
 #include "../storage/ApplicationDatabase.h"
 #include "../clipboard/ClipboardService.h"
+#include "AutomaticScreenshotService.h"
+#include "ScreenshotCollectionService.h"
+#include "ScreenshotGalleryModel.h"
+#include "ScreenshotSaveService.h"
 
 class SettingsManager;
 class QClipboard;
-
-class ScreenshotGalleryModel final : public QAbstractListModel
-{
-    Q_OBJECT
-    Q_PROPERTY(int count READ rowCount NOTIFY countChanged)
-    Q_PROPERTY(QAbstractItemModel *recent READ recent CONSTANT)
-    Q_PROPERTY(bool loading READ loading NOTIFY loadingChanged)
-
-public:
-    enum Role {
-        FileNameRole = Qt::UserRole + 1,
-        PathRole,
-        ImageUrlRole,
-        ModifiedRole,
-        WidthRole,
-        HeightRole,
-        SizeBytesRole,
-        MissingRole,
-        ThumbnailUrlRole,
-        IdRole,
-        TagsRole,
-        SourceRole,
-        SourceScreenshotIdRole
-    };
-    Q_ENUM(Role)
-
-    explicit ScreenshotGalleryModel(QObject *parent = nullptr);
-    int rowCount(const QModelIndex &parent = QModelIndex()) const override;
-    QVariant data(const QModelIndex &index, int role) const override;
-    QHash<int, QByteArray> roleNames() const override;
-
-    void setDirectory(const QString &directory);
-    void setManagedPaths(const QStringList &paths);
-    void setRecords(const QVector<ScreenshotRecord> &records);
-    Q_INVOKABLE void refresh();
-    Q_INVOKABLE QString pathAt(int row) const;
-    Q_INVOKABLE QString idAt(int row) const;
-    QAbstractItemModel *recent() { return &m_recent; }
-    bool loading() const { return m_loading; }
-
-signals:
-    void countChanged();
-    void loadingChanged();
-
-private:
-    struct Item {
-        QString id;
-        QString path;
-        QString fileName;
-        QDateTime modified;
-        qint64 sizeBytes = 0;
-        QSize dimensions;
-        bool missing = false;
-        QStringList tags;
-        QString source;
-        QString sourceScreenshotId;
-    };
-
-    QString m_directory;
-    QVector<ScreenshotRecord> m_records;
-    QVector<Item> m_items;
-    class RecentModel : public QSortFilterProxyModel {
-    public: explicit RecentModel(QObject *parent):QSortFilterProxyModel(parent) {}
-    protected: bool filterAcceptsRow(int row,const QModelIndex &) const override { return row<4; }
-    } m_recent;
-    quint64 m_generation = 0;
-    bool m_loading = false;
-};
 
 class ScreenshotManager final : public QObject
 {
@@ -104,6 +32,7 @@ class ScreenshotManager final : public QObject
 
 public:
     ScreenshotManager(ProfileManager *profiles, SettingsManager *settings, QObject *parent = nullptr);
+    ~ScreenshotManager() override;
 
     QString destination() const;
     bool destinationOverridden() const;
@@ -112,7 +41,7 @@ public:
     QVariantList tags() const;
     QString galleryTagFilter() const { return m_galleryTagFilter; }
     bool automaticClipboardSavingEnabled() const;
-    bool automaticClipboardSavingPaused() const { return m_automaticClipboardSavingPaused; }
+    bool automaticClipboardSavingPaused() const { return m_automaticScreenshotService.paused(); }
     bool databaseReady() const { return m_databaseReady; }
     QString databaseError() const { return m_database.lastError(); }
     ApplicationDatabase *database() { return &m_database; }
@@ -162,39 +91,13 @@ signals:
 
 private:
     friend class UnitTests;
-    struct SaveResult {
-        bool success = false;
-        QString error;
-    };
-    struct SaveMetadata {
-        QString sourceScreenshotId;
-        QString captureProfileId;
-        QString tagId;
-        QString source;
-        QByteArray automaticFingerprint;
-        bool inheritTags = false;
-        bool automatic = false;
-    };
-    struct AutomaticEvent {
-        QImage image;
-        QString destination;
-        QString profileId;
-        QString tagId;
-        qint64 reservedBytes = 0;
-    };
+    using SaveResult = ScreenshotSaveService::SaveResult;
+    using SaveMetadata = ScreenshotSaveService::SaveMetadata;
 
     QString resolvedDestination() const;
     QString nextFilePath(const QString &directory) const;
     static SaveResult writeImage(const QImage &image, const QString &path);
-    static QByteArray imageFingerprint(const QImage &image);
-    bool hasSaveCapacity(qint64 additionalBytes, bool includeFingerprints = true) const;
-    void completeSave(const QString &path, const SaveResult &result);
-    void registerSaveJob(const QString &path, qint64 reservedBytes, const SaveMetadata &metadata,
-                         std::function<SaveResult()> worker);
-    void acceptAutomaticClipboardImage(const QImage &image);
-    void finishAutomaticFingerprint(quint64 eventId, const QByteArray &fingerprint);
-    void processAutomaticFingerprint(quint64 eventId, const QByteArray &fingerprint);
-    void queueImageWrite(const QImage &image, const QString &path, const SaveMetadata &metadata);
+    void completeSave(const QString &path, const SaveResult &result, const SaveMetadata &metadata);
     void refreshGallery();
     bool addToCollection(const QString &path, const QString &sourceScreenshotId = {}, bool inheritTags = false,
                          const QString &captureProfileId = {}, const QString &tagId = {}, const QString &source = {});
@@ -204,22 +107,12 @@ private:
     QClipboard *m_clipboard = nullptr;
     ClipboardService m_clipboardService;
     ApplicationDatabase m_database;
+    ScreenshotSaveService m_saveService;
+    AutomaticScreenshotService m_automaticScreenshotService;
+    ScreenshotCollectionService m_collectionService;
     ScreenshotGalleryModel m_gallery;
     QString m_destinationOverride;
-    QSet<QString> m_pendingPaths;
     QString m_galleryTagFilter;
     bool m_databaseReady = false;
-    QHash<QString,qint64> m_pendingBytes;
-    QHash<QString,QFuture<SaveResult>> m_jobs;
-    QHash<QString, SaveMetadata> m_saveMetadata;
-    QHash<quint64, AutomaticEvent> m_automaticEvents;
-    QHash<quint64, QFuture<QByteArray>> m_fingerprintJobs;
-    QHash<quint64, QByteArray> m_readyFingerprints;
-    QSet<QByteArray> m_savedAutomaticFingerprints;
-    QSet<QByteArray> m_inFlightAutomaticFingerprints;
-    qint64 m_fingerprintBytes = 0;
-    quint64 m_nextAutomaticEventId = 1;
-    quint64 m_nextFingerprintToProcess = 1;
-    bool m_automaticClipboardSavingPaused = false;
     QString m_lastSaveError;
 };

@@ -8,9 +8,10 @@
 #include "../actions/ActionSequenceRunner.h"
 #include "../clipboard/ClipboardHistoryManager.h"
 #include "CommandPaletteManager.h"
+#include "ApplicationShortcutCoordinator.h"
+#include "ApplicationPopupCoordinator.h"
 #include "../fileshelf/FileShelfManager.h"
 #include "../hotkeys/HotkeyManager.h"
-#include "../hotkeys/BuiltinShortcuts.h"
 #include "../profiles/ProfileManager.h"
 #include "../screenshots/ScreenshotManager.h"
 #include "../qrcode/QrCodeManager.h"
@@ -64,10 +65,10 @@ public:
     QString generalScreenshotDirectory() const;
     bool actionSequenceRunning() const;
     QString actionSequenceStatus() const;
-    bool clipboardHistoryPopupVisible() const { return m_clipboardHistoryPopupVisible; }
-    bool fileShelfPopupVisible() const { return m_fileShelfPopupVisible; }
-    bool fileShelfQuickAddPopupVisible() const { return m_fileShelfQuickAddPopupVisible; }
-    bool commandPalettePopupVisible() const { return m_commandPalettePopupVisible; }
+    bool clipboardHistoryPopupVisible() const { return m_popups.clipboardHistoryVisible(); }
+    bool fileShelfPopupVisible() const { return m_popups.fileShelfVisible(); }
+    bool fileShelfQuickAddPopupVisible() const { return m_popups.fileShelfQuickAddVisible(); }
+    bool commandPalettePopupVisible() const { return m_popups.commandPaletteVisible(); }
     bool commandPaletteExecutionPending() const { return m_commandPaletteExecutionPending; }
 
     void initializeWindow(QWindow *window);
@@ -144,10 +145,6 @@ private:
     void setStatus(const QString &message, bool isError = false, bool notifyTray = false);
     void showCommandPaletteExecutionError(const QString &message);
     void setCommandPaletteExecutionPending(bool pending);
-    bool hasBindingConflict(int key, int modifiers, const QString &exceptId = {}) const;
-    bool setBuiltinShortcut(BuiltinShortcuts::Id id, int key, int modifiers);
-    bool validAssignment(const QString &actionType, const QString &targetProfileId,
-                         const QString &sequenceId, const QString &layoutId = QString()) const;
     void createTrayIcon();
 
     SettingsManager m_settings;
@@ -161,6 +158,8 @@ private:
     ActionSequenceRunner m_actionRunner;
     HotkeyManager m_hotkeys;
     CommandPaletteManager m_commandPalette;
+    ApplicationShortcutCoordinator m_shortcuts;
+    ApplicationPopupCoordinator m_popups;
     QPointer<QWindow> m_window;
     bool m_initialWindowPositioned = false;
     QSystemTrayIcon *m_tray = nullptr;
@@ -168,10 +167,6 @@ private:
     QString m_currentPage = QStringLiteral("Dashboard");
     QString m_statusMessage;
     bool m_statusIsError = false;
-    bool m_clipboardHistoryPopupVisible = false;
-    bool m_fileShelfPopupVisible = false;
-    bool m_fileShelfQuickAddPopupVisible = false;
-    bool m_commandPalettePopupVisible = false;
     bool m_commandPaletteExecutionPending = false;
     bool m_commandPaletteSequencePending = false;
     quint64 m_commandPaletteLayoutRequestId = 0;

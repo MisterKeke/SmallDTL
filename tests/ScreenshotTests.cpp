@@ -1,4 +1,27 @@
 #include "UnitTests.h"
+#include "../src/screenshots/ScreenshotSaveService.h"
+
+void UnitTests::screenshotSaveCapacityReservationsStayBounded()
+{
+    ScreenshotSaveService saves;
+    constexpr qint64 mib = 1024 * 1024;
+    const quint64 first = saves.reserveCapacity(200 * mib);
+    const quint64 second = saves.reserveCapacity(312 * mib);
+    QVERIFY(first != 0);
+    QVERIFY(second != 0);
+    QVERIFY(!saves.canAccept(0));
+
+    saves.releaseCapacity(first);
+    QVERIFY(saves.canAccept(200 * mib));
+    const quint64 replacement = saves.reserveCapacity(200 * mib);
+    QVERIFY(replacement != 0);
+    QVERIFY(!saves.canAccept(1));
+
+    saves.releaseCapacity(second);
+    saves.releaseCapacity(replacement);
+    QVERIFY(saves.canAccept(ScreenshotSaveService::MaximumQueuedBytes));
+    QVERIFY(!saves.canAccept(ScreenshotSaveService::MaximumQueuedBytes + 1));
+}
 
 void UnitTests::screenshotFilenameCollision()
 {

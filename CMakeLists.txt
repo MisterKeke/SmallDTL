@@ -61,6 +61,10 @@ set(SMALLDTL_APP_SOURCES
     src/actions/ActionSequenceRunner.cpp
     src/app/ApplicationController.h
     src/app/ApplicationController.cpp
+    src/app/ApplicationShortcutCoordinator.h
+    src/app/ApplicationShortcutCoordinator.cpp
+    src/app/ApplicationPopupCoordinator.h
+    src/app/ApplicationPopupCoordinator.cpp
     src/app/CommandPaletteManager.h
     src/app/CommandPaletteManager.cpp
     src/app/CommandPaletteSearch.h
@@ -89,6 +93,14 @@ set(SMALLDTL_APP_SOURCES
     src/profiles/ProfileJsonCodec.cpp
     src/screenshots/ScreenshotManager.h
     src/screenshots/ScreenshotManager.cpp
+    src/screenshots/ScreenshotGalleryModel.h
+    src/screenshots/ScreenshotGalleryModel.cpp
+    src/screenshots/ScreenshotSaveService.h
+    src/screenshots/ScreenshotSaveService.cpp
+    src/screenshots/ScreenshotCollectionService.h
+    src/screenshots/ScreenshotCollectionService.cpp
+    src/screenshots/AutomaticScreenshotService.h
+    src/screenshots/AutomaticScreenshotService.cpp
     src/storage/ApplicationDatabase.h
     src/storage/ApplicationDatabase.cpp
     src/storage/ApplicationDatabaseMigrations.cpp

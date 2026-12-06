@@ -65,7 +65,8 @@ void UnitTests::automaticClipboardSavesDeduplicateAndKeepManualSaves()
     image.fill(QColor(210, 30, 60));
     screenshots.setAutomaticClipboardSavingPaused(true);
     screenshots.m_clipboardService.processImageChange(image, false);
-    QCOMPARE(screenshots.m_fingerprintJobs.size(), 0);
+    screenshots.finishPendingSaves();
+    QCOMPARE(screenshots.m_database.screenshots().size(), 0);
     screenshots.setAutomaticClipboardSavingPaused(false);
     screenshots.m_clipboardService.processImageChange(image, false);
     screenshots.m_clipboardService.processImageChange(image.convertToFormat(QImage::Format_RGB32), false);

@@ -39,6 +39,7 @@ private slots:
     void sidebarHoverClearsAfterNavigationWithCustomCursor();
     void hotkeyConflictAndScope();
     void screenshotFilenameCollision();
+    void screenshotSaveCapacityReservationsStayBounded();
     void screenshotIndexMigrationIsPreservedAndRestartSafe();
     void qrGenerationUnicodeAndErrorCorrectionRoundTrips();
     void qrDecodeRotatedMultipleAndInvalidImages();

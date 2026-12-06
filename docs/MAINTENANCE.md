@@ -1,5 +1,13 @@
 # Storage, privacy, transfers, and verification
 
+## Current ownership boundaries
+
+`ScreenshotManager` remains the QML-facing screenshot facade. `ScreenshotGalleryModel` owns gallery rows and model notifications; `ScreenshotSaveService` owns the bounded asynchronous write queue, capacity reservations, atomic commits, and shutdown draining; `AutomaticScreenshotService` observes clipboard images and performs ordered in-memory deduplication; and `ScreenshotCollectionService` owns screenshot file, database, and tag operations. Edited-image rendering continues through `ScreenshotEditorImage`, with names produced by `ScreenshotNaming`.
+
+`ApplicationController` remains the QML-facing application facade. `ApplicationShortcutCoordinator` validates and persists built-in, profile activation, and custom hotkeys through the existing `SettingsManager`, `ProfileManager`, and `HotkeyManager` paths. `ApplicationPopupCoordinator` owns popup visibility and refresh/cancel behavior. Tray construction remains in `TrayMenuBuilder`, and command execution remains in `CommandPaletteDispatcher`.
+
+`WindowArrangementManager` retains the serialized asynchronous window-job queue and identity checks. JSON layout persistence stays in `WindowArrangementStore`; native window calls and matching stay in `WindowArrangementNative` and `WindowArrangementMatching`. No external transport or listener is part of these internal boundaries.
+
 These changes retain the application-data identity and `screenshots.db` filename. The current schema is 7, adding Unicode case-folded screenshot path keys and merging case-only duplicate records while preserving tags and source links. There is no data relocation. `ApplicationDatabase` is the shared storage service, with separate clipboard, shelf, and maintenance SQL files. File Shelf receives the database and clipboard directly; history uses ScreenshotManager only for explicit gallery export.
 
 ## Clipboard privacy
