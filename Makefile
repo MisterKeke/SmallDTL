@@ -17,4 +17,4 @@ test:
 	powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools/test-windows.ps1 -QtRoot "$(QT_ROOT)" -CompilerBin "$(COMPILER_BIN)" -CMakePath "$(CMAKE)" -BuildDirectory "$(TEST_BUILD_DIR)"
 
 portable:
-	powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools/package-windows.ps1 -QtRoot "$(QT_ROOT)" -CompilerBin "$(COMPILER_BIN)" -CMakePath "$(CMAKE)" -BuildDirectory "$(PORTABLE_BUILD_DIR)" $(if $(strip $(NAME)),-OutputDirectory "out/$(NAME)")
+	powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools/package-windows.ps1 $(if $(strip $(QT_ROOT)),-QtRoot "$(QT_ROOT)") $(if $(strip $(COMPILER_BIN)),-CompilerBin "$(COMPILER_BIN)") -CMakePath "$(CMAKE)" -BuildDirectory "$(PORTABLE_BUILD_DIR)" $(if $(strip $(NAME)),-OutputDirectory "out/$(NAME)")

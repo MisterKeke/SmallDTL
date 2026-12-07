@@ -86,7 +86,10 @@ and runs CTest with failure details; `make portable` builds/tests Release,
 deploys dependencies, smoke-tests the bundle, and creates a portable folder/ZIP
 under `out/`. With Qt's MinGW tools, use `mingw32-make` in place of `make`.
 
-Set your tool paths once per PowerShell session (adjust these examples for your installation):
+Portable packaging looks for a Qt MinGW kit in `CMAKE_PREFIX_PATH` or via `qmake.exe`
+on `PATH` and locates the matching compiler in the Qt installation's `Tools` directory.
+Set the tool paths for `make test` or to override portable discovery. Adjust these
+examples for your installation.
 
 ```powershell
 $env:QT_ROOT = 'C:/Qt/6.11.0/mingw_64'

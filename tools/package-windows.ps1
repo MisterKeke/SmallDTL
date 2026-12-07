@@ -1,6 +1,6 @@
 param(
-    [Parameter(Mandatory=$true)][string]$QtRoot,
-    [Parameter(Mandatory=$true)][string]$CompilerBin,
+    [string]$QtRoot,
+    [string]$CompilerBin,
     [string]$CMakePath = 'cmake',
     [string]$BuildDirectory,
     [string]$OutputDirectory
@@ -12,16 +12,64 @@ if (!$OutputDirectory) { $OutputDirectory = Join-Path $projectRoot ('out/SmallDT
 $BuildDirectory = [IO.Path]::GetFullPath($BuildDirectory)
 $OutputDirectory = [IO.Path]::GetFullPath($OutputDirectory)
 if (Test-Path -LiteralPath $OutputDirectory) { throw 'Output directory already exists. Choose a new output directory; existing files are preserved.' }
+
+if ([string]::IsNullOrWhiteSpace($QtRoot)) {
+    $qtCandidates = @($env:CMAKE_PREFIX_PATH -split ';') + @(
+        Get-Command qmake.exe -CommandType Application -All -ErrorAction SilentlyContinue |
+            ForEach-Object { Split-Path -Parent (Split-Path -Parent $_.Source) }
+    )
+    foreach ($candidate in $qtCandidates) {
+        if ([string]::IsNullOrWhiteSpace($candidate)) { continue }
+        $candidate = $candidate.Trim()
+        if (!(Test-Path -LiteralPath $candidate -PathType Container)) { continue }
+        $qtCore = Join-Path $candidate 'lib/libQt6Core'
+        if ((Test-Path -LiteralPath (Join-Path $candidate 'lib/cmake/Qt6/Qt6Config.cmake') -PathType Leaf) -and
+            ((Test-Path -LiteralPath "$qtCore.a" -PathType Leaf) -or (Test-Path -LiteralPath "$qtCore.dll.a" -PathType Leaf))) {
+            $QtRoot = (Resolve-Path -LiteralPath $candidate).Path
+            break
+        }
+    }
+    if (!$QtRoot) { throw 'Could not find a Qt 6 MinGW kit. Set QT_ROOT or pass -QtRoot with the kit directory.' }
+}
+
 $deployTool = Join-Path $QtRoot 'bin/windeployqt.exe'
 $sqlitePlugin = Join-Path $QtRoot 'plugins/sqldrivers/qsqlite.dll'
+if (!(Test-Path -LiteralPath $deployTool -PathType Leaf) -or !(Test-Path -LiteralPath $sqlitePlugin -PathType Leaf)) {
+    throw "Qt kit '$QtRoot' must include windeployqt.exe and the QSQLITE driver. Set QT_ROOT or pass -QtRoot with the kit directory."
+}
+
+if ([string]::IsNullOrWhiteSpace($CompilerBin)) {
+    # The Qt Online Installer records the matching GCC version in the kit.
+    $qtConfig = Join-Path $QtRoot 'mkspecs/qconfig.pri'
+    $gccVersion = @{}
+    if (Test-Path -LiteralPath $qtConfig -PathType Leaf) {
+        foreach ($line in Get-Content -LiteralPath $qtConfig) {
+            if ($line -match '^\s*QT_GCC_(MAJOR|MINOR|PATCH)_VERSION\s*=\s*(\d+)\s*$') {
+                $gccVersion[$Matches[1]] = $Matches[2]
+            }
+        }
+    }
+    if ($gccVersion.Count -ne 3) {
+        throw "Could not read the GCC version for Qt kit '$QtRoot'. Set COMPILER_BIN or pass -CompilerBin with its matching MinGW bin directory."
+    }
+    $mingwBin = '../../Tools/mingw{0}{1}{2}_64/bin' -f $gccVersion.MAJOR, $gccVersion.MINOR, $gccVersion.PATCH
+    $CompilerBin = [IO.Path]::GetFullPath((Join-Path (Resolve-Path -LiteralPath $QtRoot).Path $mingwBin))
+}
+
 $compiler = Join-Path $CompilerBin 'g++.exe'
+$resourceCompiler = Join-Path $CompilerBin 'windres.exe'
+$makeProgram = Join-Path $CompilerBin 'mingw32-make.exe'
+foreach ($tool in $compiler, $resourceCompiler, $makeProgram) {
+    if (!(Test-Path -LiteralPath $tool -PathType Leaf)) {
+        throw "Missing MinGW tool '$tool'. Set COMPILER_BIN or pass -CompilerBin with the MinGW bin directory for '$QtRoot'."
+    }
+}
 # Generated CMake compiler files quote these paths as CMake strings. Native
 # backslashes such as the CI checkout's \a would become invalid escapes.
 $cmakeQtRoot = $QtRoot.Replace('\', '/')
 $cmakeCompiler = $compiler.Replace('\', '/')
-$cmakeResourceCompiler = (Join-Path $CompilerBin 'windres.exe').Replace('\', '/')
-$cmakeMakeProgram = (Join-Path $CompilerBin 'mingw32-make.exe').Replace('\', '/')
-if (!(Test-Path -LiteralPath $deployTool) -or !(Test-Path -LiteralPath $sqlitePlugin) -or !(Test-Path -LiteralPath $compiler)) { throw 'Provide a Qt MinGW installation with the QSQLITE driver and its compatible compiler directory.' }
+$cmakeResourceCompiler = $resourceCompiler.Replace('\', '/')
+$cmakeMakeProgram = $makeProgram.Replace('\', '/')
 $previousPath = $env:PATH
 $previousPlatform = $env:QT_QPA_PLATFORM
 $previousBackend = $env:QT_QUICK_BACKEND
